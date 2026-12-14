@@ -9,6 +9,7 @@ import { Splash } from '../ui/Splash';
 import { Library } from '../ui/Library';
 import { Develop } from '../ui/Develop';
 import { Paint } from '../ui/paint/Paint';
+import { Motion } from '../ui/motion/Motion';
 import { Settings, SPLASH_KEY } from '../ui/Settings';
 
 export function App() {
@@ -58,6 +59,7 @@ export function App() {
       {loaded && screen === 'library' && <Library refreshKey={refresh} />}
       {loaded && screen === 'develop' && <Develop caps={caps} />}
       {loaded && screen === 'paint' && <Paint />}
+      {loaded && screen === 'motion' && <Motion />}
       {loaded && screen === 'settings' && <Settings caps={caps} />}
       {showSplash && <Splash loaded={loaded} onDone={done} />}
       {toast && <div className="toast" role="status">{toast}</div>}
