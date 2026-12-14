@@ -29,7 +29,8 @@ import { sanitizeRetouch, MAX_RETOUCH, type Retouch, type RetouchMode } from '..
 import { RemoveOverlay } from './RemoveOverlay';
 import { MODELS, netOf, type NetModel } from '../engine/ai';
 import { apply as applyAff, invert as invertAff, outputToSource } from '../engine/geometry';
-import { wbFromNeutral, samplePatch, autoWhiteBalance } from '../engine/whitebalance';
+import { wbFromNeutral, samplePatch, autoWhiteBalance, rawWbPresets, type WbPreset } from '../engine/whitebalance';
+import { rawInfo } from '../io/raw';
 import { IDENTITY_GEO, ASPECTS, sanitizeGeo, isIdentityGeo, fitCrop, cropForAspect, rotate90, flip, orientedSize, outputSize, type Geometry, type Aspect } from '../engine/geometry';
 import { CopySheet, pickSettings, itemChanged } from './CopySheet';
 import { EditorMenu, InfoSheet, HelpSheet, type ViewOptions } from './EditorMenu';
@@ -103,6 +104,13 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const layer = project?.compositions[0].layers.find((l) => l.type === 'image');
   const asset = project?.assets.find((a) => a.id === layer?.asset);
   const isRaw = asset?.kind === 'raw';
+  useEffect(() => {
+    if (!isRaw || !asset || !project) { setRawWb(null); return; }
+    if (asset.wb) { setRawWb(asset.wb); return; }
+    let gone = false;
+    (async () => { const b = await storage.readAsset(project.id, asset.path); if (!b || gone) return; const i = await rawInfo(b); if (!gone && i.daylight) setRawWb(i.daylight); })().catch(() => {});
+    return () => { gone = true; };
+  }, [isRaw, asset?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const params = useMemo(() => (layer ? basicParamsOf(layer) : { ...BASIC_DEFAULTS }), [layer]);
   const data = useMemo(() => (layer ? basicDataOf(layer) : {}), [layer]);
   const geo: Geometry = useMemo(() => (data.geo ? sanitizeGeo(data.geo) : IDENTITY_GEO), [data.geo]);
@@ -138,6 +146,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const pickImg = useRef<{ width: number; height: number; data: Uint8Array } | null>(null);
   const [pick, setPick] = useState<null | { img: { width: number; height: number; data: Uint8Array }; x: number; y: number; start: { temperature: number; tint: number }; clipped: boolean; rgb: [number, number, number] }>(null);
   const [wbMenu, setWbMenu] = useState(false);
+  const [rawWb, setRawWb] = useState<{ temperature: number; tint: number } | null>(null);
   const autoWb = useRef<{ temperature: number; tint: number } | null>(null);
   const [cropTab, setCropTab] = useState<'aspect' | 'geometry'>('aspect');
   const [cropMore, setCropMore] = useState(false);
@@ -485,8 +494,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     if (m === 'mask') { setSub(null); setMaskCat(null); setMaskSheet(false); setToolOpen(null); maskEntry.current = data.masks; if (!masks.length) setMaskAdding('new'); else if (!curMask) { const last = masks[masks.length - 1]; setMaskId(last.id); setCompId(last.components[0].id); } }
   };
   // ---- white balance ----
+  const presets = rawWb ? rawWbPresets(rawWb) : null;
+  const presetHit = presets ? (Object.entries(presets) as [WbPreset, { temperature: number; tint: number }][]).find(([, v]) => v.temperature === params.temperature && v.tint === params.tint)?.[0] : undefined;
   const wbLabel = params.temperature === 0 && params.tint === 0 ? t('wb.asShot')
-    : autoWb.current && autoWb.current.temperature === params.temperature && autoWb.current.tint === params.tint ? t('wb.auto') : t('wb.custom');
+    : autoWb.current && autoWb.current.temperature === params.temperature && autoWb.current.tint === params.tint ? t('wb.auto') : presetHit ? t(`wb.${presetHit}` as MessageKey) : t('wb.custom');
   const setWbPreset = async (kind: 'asShot' | 'auto') => {
     setWbMenu(false);
     if (kind === 'asShot') { setLook({ temperature: 0, tint: 0 }, {}, 'wb.asShot'); return; }
@@ -975,9 +986,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         onPick={() => { void ensurePickImg(); setMaskSheet(false); setMaskPick(true); }} />}
       {wbMenu && <>
         <div onClick={() => setWbMenu(false)} style={{ position: 'absolute', inset: 0, zIndex: 5 }} />
-        <div className="menu" role="menu" style={{ bottom: `calc(${barsH}px + ${panelH}px - 96px)`, right: 56, width: 220 }}>
+        <div className="menu" role="menu" style={{ bottom: `calc(${barsH}px + ${panelH}px - 96px)`, right: 56, width: 220, maxHeight: '60vh', overflowY: 'auto' }}>
           <button role="menuitemradio" aria-checked={wbLabel === t('wb.asShot')} className="menu-item" onClick={() => void setWbPreset('asShot')}>{t('wb.asShot')}{wbLabel === t('wb.asShot') && <IconCheck className="check" />}</button>
           <button role="menuitemradio" aria-checked={wbLabel === t('wb.auto')} className="menu-item" onClick={() => void setWbPreset('auto')}>{t('wb.auto')}{wbLabel === t('wb.auto') && <IconCheck className="check" />}</button>
+          {presets && (Object.keys(presets) as WbPreset[]).map((k) => <button key={k} role="menuitemradio" aria-checked={presetHit === k} className="menu-item" onClick={() => { setWbMenu(false); setLook(presets[k], {}, `wb.${k}`); }}>{t(`wb.${k}` as MessageKey)}{presetHit === k && <IconCheck className="check" />}</button>)}
           <button role="menuitemradio" aria-checked={wbLabel === t('wb.custom')} className="menu-item" disabled>{t('wb.custom')}{wbLabel === t('wb.custom') && <IconCheck className="check" />}</button>
         </div>
       </>}

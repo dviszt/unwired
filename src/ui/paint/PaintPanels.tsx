@@ -293,6 +293,7 @@ export function SelectBar({ tool, mode, tolerance, fuzz, hasSel, onTool, onMode,
     </div>
   );
 }
+const IconSmudgeIcon = (p: any) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" {...p}><path d="M3 12c3-6 6 6 9 0s6 6 9 0" /><path d="M3 18c3-6 6 6 9 0s6 6 9 0" opacity=".5" /></svg>;
 const IconXIcon = (p: any) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" {...p}><path d="M6 6l12 12M18 6 6 18" /></svg>;
 const IconMinusIcon = (p: any) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" {...p}><path d="M5 12h14" /></svg>;
 const IconSelectAllIcon = (p: any) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" {...p}><rect x="4" y="4" width="16" height="16" rx="1.5" strokeDasharray="3 2.5" /><rect x="8" y="8" width="8" height="8" fill="currentColor" stroke="none" /></svg>;
@@ -321,9 +322,9 @@ export async function exportPsd(doc: PaintDoc): Promise<Blob> {
   const buf = writePsd(psd as any, { generateThumbnail: true });
   return new Blob([buf], { type: 'image/vnd.adobe.photoshop' });
 }
-export function ActionsPanel({ symmetry, penOnly, background, doc, projectName, activeId, onSymmetry, onPenOnly, onAddPhoto, onAddText, onFill, onClose, onToast, onBusy }: {
+export function ActionsPanel({ symmetry, penOnly, background, doc, projectName, activeId, onSymmetry, onPenOnly, onAddPhoto, onAddText, onFill, onLiquify, onGradient, onClose, onToast, onBusy }: {
   symmetry: Symmetry; penOnly: boolean; background: string | null; doc: PaintDoc; projectName: string; activeId: string;
-  onSymmetry: (s: Symmetry) => void; onPenOnly: (v: boolean) => void; onAddPhoto: () => void; onAddText: () => void; onFill: () => void; onClose: () => void; onToast: (s: string) => void; onBusy: (s: string | null) => void;
+  onSymmetry: (s: Symmetry) => void; onPenOnly: (v: boolean) => void; onAddPhoto: () => void; onAddText: () => void; onFill: () => void; onLiquify: () => void; onGradient: () => void; onClose: () => void; onToast: (s: string) => void; onBusy: (s: string | null) => void;
 }) {
   const S = useS();
   const [help, setHelp] = useState(false);
@@ -350,6 +351,8 @@ export function ActionsPanel({ symmetry, penOnly, background, doc, projectName, 
         <button className="list-row" onClick={onAddPhoto}><IconImage width={18} height={18} /> {S.addPhoto}</button>
         <button className="list-row" onClick={onAddText}><IconText width={18} height={18} /> {S.addText}</button>
         <button className="list-row" onClick={onFill}><IconFill width={18} height={18} /> {S.fill}</button>
+        <button className="list-row" onClick={onGradient}><IconFill width={18} height={18} /> {S.gradient}</button>
+        <button className="list-row" onClick={onLiquify}><IconSmudgeIcon width={18} height={18} /> {S.liquify}</button>
         <h3 className="pt-sub">{S.canvas}</h3>
         <div className="pt-opt-row"><IconSymmetry width={18} height={18} /> {S.symmetry}:
           {(['off', 'vertical', 'horizontal', 'quadrant', 'radial'] as Symmetry[]).map((s) => <button key={s} className="pt-chip" aria-pressed={symmetry === s} onClick={() => onSymmetry(s)}>{s === 'off' ? S.symOff : s === 'vertical' ? S.symV : s === 'horizontal' ? S.symH : s === 'quadrant' ? S.symQ : S.symR}</button>)}

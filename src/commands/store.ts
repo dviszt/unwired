@@ -93,17 +93,17 @@ export const useApp = create<AppState>((set, get) => {
 
     importPhoto: async (file) => {
       const raw = isRawFile(file);
-      let width: number, height: number;
+      let width: number, height: number, wb: Asset['wb'];
       if (raw) {
         const info = await rawInfo(file);
-        width = info.width; height = info.height;
+        width = info.width; height = info.height; wb = info.daylight;
       } else {
         const bmp = await createImageBitmap(file);
         width = bmp.width; height = bmp.height;
         bmp.close();
       }
       const ext = extOf(file.name).replace(/[^a-z0-9]/g, '') || 'jpg';
-      const asset: Asset = { id: uid('a'), kind: raw ? 'raw' : 'photo', path: '', name: file.name, mime: file.type || (raw ? 'image/x-raw' : 'image/jpeg'), hash: await storage.sha256(file), size: file.size, width, height };
+      const asset: Asset = { id: uid('a'), kind: raw ? 'raw' : 'photo', path: '', name: file.name, mime: file.type || (raw ? 'image/x-raw' : 'image/jpeg'), hash: await storage.sha256(file), size: file.size, width, height, ...(wb ? { wb } : {}) };
       asset.path = `assets/${asset.id}.${ext}`;
       const name = file.name.replace(/\.[^.]+$/, '') || 'Photo';
       const project = newPhotoProject(name, asset);

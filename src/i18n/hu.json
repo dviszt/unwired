@@ -379,5 +379,11 @@
   "mask.people.who": "Kik",
   "mask.people.everyone": "Mindenki",
   "mask.people.n": "{n}. személy",
-  "mask.people.separate": "Külön maszk minden személyhez"
+  "mask.people.separate": "Külön maszk minden személyhez",
+  "wb.daylight": "Napfény",
+  "wb.cloudy": "Felhős",
+  "wb.shade": "Árnyék",
+  "wb.tungsten": "Izzólámpa",
+  "wb.fluorescent": "Fénycső",
+  "wb.flash": "Vaku"
 }

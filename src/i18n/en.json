@@ -379,5 +379,11 @@
   "mask.people.who": "Who",
   "mask.people.everyone": "Everyone",
   "mask.people.n": "Person {n}",
-  "mask.people.separate": "Separate mask for each person"
+  "mask.people.separate": "Separate mask for each person",
+  "wb.daylight": "Daylight",
+  "wb.cloudy": "Cloudy",
+  "wb.shade": "Shade",
+  "wb.tungsten": "Tungsten",
+  "wb.fluorescent": "Fluorescent",
+  "wb.flash": "Flash"
 }

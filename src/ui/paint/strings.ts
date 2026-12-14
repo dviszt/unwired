@@ -34,6 +34,7 @@ const hu = {
   flipH: 'Tükrözés ↔', flipV: 'Tükrözés ↕', rotate90: 'Forgatás 90°', fitCanvas: 'Vászonhoz igazítás', reset: 'Visszaállítás', done: 'Kész',
   // new canvas
   newCanvas: 'Új vászon', fromPhoto: 'Fotóból', importPsd: 'PSD megnyitása', custom: 'Egyéni méret', width: 'Szélesség', height: 'Magasság', create: 'Létrehozás', presets: 'Méretek', untitled: 'Névtelen rajz',
+  liquify: 'Folyósítás (Liquify)', liquifyModes: { push: 'Tolás', twirlR: 'Csavarás ↻', twirlL: 'Csavarás ↺', pinch: 'Összehúzás', expand: 'Felfújás' } as Record<string, string>, gradient: 'Színátmenet', gradLinear: 'Lineáris', gradRadial: 'Sugaras', gradTwo: 'Két szín', gradHint: 'Húzz a vásznon',
   quickShape: 'QuickShape', eyedropTip: 'Szín felvéve', filled: 'Kitöltve', nothingToFill: 'Itt nincs mit kitölteni', locked: 'A réteg zárolva van', notRaster: 'Erre a rétegre nem lehet festeni',
 };
 const en: typeof hu = {
@@ -63,6 +64,7 @@ const en: typeof hu = {
   text: 'Text', font: 'Font', weight: 'Weight', italic: 'Italic', align: 'Align', lineHeight: 'Line height', letterSpacing: 'Letter spacing', outline: 'Outline', shadow: 'Shadow', typeHere: 'Type your text',
   flipH: 'Flip ↔', flipV: 'Flip ↕', rotate90: 'Rotate 90°', fitCanvas: 'Fit to canvas', reset: 'Reset', done: 'Done',
   newCanvas: 'New canvas', fromPhoto: 'From photo', importPsd: 'Open PSD', custom: 'Custom size', width: 'Width', height: 'Height', create: 'Create', presets: 'Sizes', untitled: 'Untitled drawing',
+  liquify: 'Liquify', liquifyModes: { push: 'Push', twirlR: 'Twirl ↻', twirlL: 'Twirl ↺', pinch: 'Pinch', expand: 'Expand' }, gradient: 'Gradient', gradLinear: 'Linear', gradRadial: 'Radial', gradTwo: 'Two colours', gradHint: 'Drag on the canvas',
   quickShape: 'QuickShape', eyedropTip: 'Colour picked', filled: 'Filled', nothingToFill: 'Nothing to fill here', locked: 'The layer is locked', notRaster: 'You cannot paint on this layer',
 };
 export type PStrings = typeof hu;

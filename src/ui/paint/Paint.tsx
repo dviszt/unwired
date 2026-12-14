@@ -5,19 +5,20 @@ import { logError } from '../../util/log';
 import { PaintDoc, ctxOf, newCanvas, contentBounds, clampRect, renderText, textBox, type Cnv, type Rect } from '../../paint/doc';
 import { BRUSHES, type BrushPreset, type PenSample, type Symmetry } from '../../paint/brush';
 import { Painter, type PaintTool } from '../../paint/painter';
+import { Liquify, gradientInto, type LiquifyMode } from '../../paint/liquify';
 import { loadPaint, savePaint } from '../../paint/store';
 import { combine, shapeSelection, floodMask, growMask, colorRangeMask, maskToSelection, refineSelection, invertSelection, rgb2hex, filterCanvas, type SelMode, type FilterKind, type FilterParams } from '../../paint/pixels';
 import type { TextSpec } from '../../paint/types';
 import { aiSelectPixels, aiInpaint } from '../../engine/aiClient';
 import { CanvasView, type CanvasHandle, type ToolInput, type View } from './CanvasView';
-import { VBar } from './PaintWidgets';
+import { VBar, HSlider } from './PaintWidgets';
 import { LayersPanel, BrushPanel, ColorPanel, AdjustPanel, SelectBar, ActionsPanel, TextSheet, type SelTool } from './PaintPanels';
 import { TransformBox, type TransformState } from './TransformBox';
 import { useS } from './strings';
 import { IconBack, IconWrench, IconWand, IconSelect, IconMove, IconBrush, IconSmudge, IconEraser, IconLayers, IconUndo, IconRedo, IconPipette } from '../icons';
 import './paint.css';
 
-type Tool = PaintTool | 'select' | 'transform' | 'fill';
+type Tool = PaintTool | 'select' | 'transform' | 'fill' | 'liquify' | 'gradient';
 type Panel = null | 'layers' | 'brushes' | 'color' | 'adjust' | 'actions' | 'text';
 interface ToolCfg { brush: string; size: number; opacity: number }
 const LS = 'unwired.paint.v1';
@@ -52,6 +53,9 @@ export function Paint() {
   const [drop, setDrop] = useState<{ x: number; y: number } | null>(null);
   const cv = useRef<CanvasHandle>(null);
   const painter = useRef<Painter | null>(null);
+  const liquify = useRef<Liquify | null>(null);
+  const [liq, setLiq] = useState<{ mode: LiquifyMode; size: number; strength: number }>({ mode: 'push', size: 120, strength: 0.6 });
+  const [grad, setGrad] = useState<{ kind: 'linear' | 'radial'; two: boolean }>({ kind: 'linear', two: false });
   const proj = useRef(project);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
   const saving = useRef<Promise<void> | null>(null);
@@ -66,7 +70,7 @@ export function Paint() {
     let gone = false;
     loadPaint(project).then((d) => {
       if (gone) return;
-      painter.current = new Painter(d);
+      painter.current = new Painter(d); liquify.current = new Liquify(d);
       setDoc(d);
       const top = [...d.meta.layers].reverse().find((l) => l.kind === 'raster') ?? d.meta.layers[d.meta.layers.length - 1];
       setActive(top?.id ?? '');
@@ -130,6 +134,26 @@ export function Paint() {
         cancel: () => painter.current!.end(true)
       };
     }
+    if (tool === 'liquify') return {
+      down: (s) => { if (!liquify.current!.begin(active, s.x, s.y)) { showToast(S.notRaster); return false; } },
+      move: (pts) => { for (const q of pts) liquify.current!.step(q.x, q.y, liq.mode, liq.size, liq.strength, q.p); },
+      up: () => liquify.current!.end(), cancel: () => liquify.current!.end(true)
+    };
+    if (tool === 'gradient') {
+      let a: [number, number] | null = null;
+      const paint = (b: [number, number], commit: boolean) => {
+        const l = doc.layer(active); if (!l || l.kind !== 'raster' || !a) return;
+        const c2 = grad.two ? prefs.recent.find((c) => c !== prefs.color) ?? '#ffffff' : null;
+        if (commit) { doc.overrides.delete(active); doc.editPixels(active, 'layer', null, 'paint.gradient', (g, c) => { if (l.alphaLock) g.globalCompositeOperation = 'source-atop'; gradientInto(c, a!, b, prefs.color, c2, grad.kind, doc.selection); }); return; }
+        const ov = newCanvas(doc.W, doc.H); ctxOf(ov).drawImage(doc.canvasOf(active), 0, 0); gradientInto(ov, a, b, prefs.color, c2, grad.kind, doc.selection);
+        doc.overrides.set(active, ov); doc.invalidate();
+      };
+      return {
+        down: (s) => { const l = doc.layer(active); if (!l || l.kind !== 'raster' || l.locked) { showToast(l?.locked ? S.locked : S.notRaster); return false; } a = [s.x, s.y]; },
+        move: (pts) => { const q = pts[pts.length - 1]; paint([q.x, q.y], false); },
+        up: (q) => paint([q.x, q.y], true), cancel: () => { doc.overrides.delete(active); doc.invalidate(); }
+      };
+    }
     if (tool === 'fill') return { down: (s) => { void fillAt(s.x, s.y); return false; }, move: () => {}, up: () => {}, cancel: () => {} };
     if (tool === 'select') {
       if (selTool === 'wand' || selTool === 'color') return { down: (s) => { void tapSelect(s); return false; }, move: () => {}, up: () => {}, cancel: () => {} };
@@ -145,7 +169,7 @@ export function Paint() {
     }
     return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc, tool, active, target, prefs, symmetry, selTool, selMode, panel, pickFor, filter, xf]);
+  }, [doc, tool, active, target, prefs, symmetry, selTool, selMode, panel, pickFor, filter, xf, liq, grad]);
 
   // ---- selections ----
   const finishShape = (pts: [number, number][]) => {
@@ -394,8 +418,8 @@ export function Paint() {
 
   // ---- hover cursor (S-Pen hover shows the brush) ----
   const onHover = (p: { x: number; y: number } | null) => {
-    if (!p || !(tool === 'brush' || tool === 'eraser' || tool === 'smudge')) { setCursor(null); return; }
-    setCursor({ x: p.x, y: p.y, r: cfg.size / 2 });
+    if (!p || !(tool === 'brush' || tool === 'eraser' || tool === 'smudge' || tool === 'liquify')) { setCursor(null); return; }
+    setCursor({ x: p.x, y: p.y, r: tool === 'liquify' ? liq.size : cfg.size / 2 });
   };
 
   if (!doc) return <div className="app pt-app"><div className="pt-loading">{S.loading}</div></div>;
@@ -463,7 +487,7 @@ export function Paint() {
       {panel === 'actions' && <ActionsPanel symmetry={symmetry} penOnly={penOnly} background={doc.meta.background} doc={doc} projectName={project?.name ?? 'UnWired'} activeId={active}
         onSymmetry={setSymmetry} onPenOnly={(v) => setPrefs((p) => ({ ...p, penOnly: v }))} onAddPhoto={() => fileIn.current?.click()}
         onAddText={() => { setTextEdit({ id: null, spec: newTextSpec() }); setPanel('text'); }}
-        onFill={() => { setTool('fill'); setPanel(null); }} onClose={() => setPanel(null)} onToast={showToast} onBusy={setBusy} />}
+        onFill={() => { setTool('fill'); setPanel(null); }} onLiquify={() => { setTool('liquify'); setPanel(null); }} onGradient={() => { setTool('gradient'); setPanel(null); }} onClose={() => setPanel(null)} onToast={showToast} onBusy={setBusy} />}
       {panel === 'text' && textEdit && <TextSheet spec={textEdit.spec} isNew={!textEdit.id} onSave={(s) => saveText(textEdit.id, s)} onClose={() => { setTextEdit(null); setPanel(null); }} />}
 
       {xf && (
@@ -475,6 +499,24 @@ export function Paint() {
           <span style={{ flex: 1 }} />
           <button className="pt-chip" onClick={() => endTransform(false)}>{S.cancel}</button>
           <button className="pt-chip primary" onClick={() => endTransform(true)}>{S.done}</button>
+        </div>
+      )}
+      {tool === 'liquify' && (
+        <div className="pt-bottombar" data-ui>
+          {(['push', 'twirlR', 'twirlL', 'pinch', 'expand'] as LiquifyMode[]).map((m) => <button key={m} className="pt-chip" aria-pressed={liq.mode === m} onClick={() => setLiq({ ...liq, mode: m })}>{S.liquifyModes[m]}</button>)}
+          <span className="pt-inl"><HSlider label={S.size} value={liq.size} min={10} max={600} onChange={(v) => setLiq({ ...liq, size: v })} /></span>
+          <span className="pt-inl"><HSlider label={S.amount} value={Math.round(liq.strength * 100)} min={5} max={100} onChange={(v) => setLiq({ ...liq, strength: v / 100 })} /></span>
+          <button className="pt-chip primary" onClick={() => setTool('brush')}>{S.done}</button>
+        </div>
+      )}
+      {tool === 'gradient' && (
+        <div className="pt-bottombar" data-ui>
+          <button className="pt-chip" aria-pressed={grad.kind === 'linear'} onClick={() => setGrad({ ...grad, kind: 'linear' })}>{S.gradLinear}</button>
+          <button className="pt-chip" aria-pressed={grad.kind === 'radial'} onClick={() => setGrad({ ...grad, kind: 'radial' })}>{S.gradRadial}</button>
+          <button className="pt-chip" aria-pressed={grad.two} onClick={() => setGrad({ ...grad, two: !grad.two })}>{S.gradTwo}</button>
+          <span className="pt-hint-inline">{S.gradHint}</span>
+          <span style={{ flex: 1 }} />
+          <button className="pt-chip primary" onClick={() => setTool('brush')}>{S.done}</button>
         </div>
       )}
       {tool === 'fill' && !xf && <div className="pt-hint" data-ui>{S.fill}: {S.tapToSelect} <button className="pt-chip" onClick={() => setTool('brush')}>{S.done}</button></div>}

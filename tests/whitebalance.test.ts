@@ -32,3 +32,13 @@ describe('white balance', () => {
     expect(autoWhiteBalance({ width: w, height: h, data }).temperature).toBeGreaterThan(5);
   });
 });
+
+import { kelvinRGB, gainsToWb, rawWbPresets } from '../src/engine/whitebalance';
+describe('RAW white balance presets', () => {
+  it('warm light is reddish, cool light bluish', () => { expect(kelvinRGB(2850)[0]).toBeGreaterThan(kelvinRGB(2850)[2]); expect(kelvinRGB(8000)[2]).toBeGreaterThan(kelvinRGB(8000)[0]); });
+  it('gains round-trip to slider values', () => { const w = gainsToWb(Math.pow(2, 0.3), 1, Math.pow(2, -0.3)); expect(w.temperature).toBe(50); expect(w.tint).toBe(0); });
+  it('presets order: tungsten cooler than daylight, shade warmer', () => {
+    const p = rawWbPresets({ temperature: 5, tint: 0 });
+    expect(p.daylight.temperature).toBe(5); expect(p.tungsten.temperature).toBeLessThan(p.daylight.temperature); expect(p.shade.temperature).toBeGreaterThan(p.cloudy.temperature);
+  });
+});

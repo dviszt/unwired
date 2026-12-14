@@ -15,6 +15,7 @@ export interface Asset {
   size: number;
   width?: number;
   height?: number;
+  wb?: { temperature: number; tint: number }; // RAW: daylight white balance relative to as shot
 }
 
 export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'spring' | 'bezier';
