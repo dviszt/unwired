@@ -203,7 +203,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   };
   const leaveCrop = (keep: boolean) => {
     setActive(null); setCropMore(false);
-    if (!keep) { const g = cropEntry.current; if (JSON.stringify(g) !== JSON.stringify(geo)) setGeo(g, 'geo.cancel'); return; }
+    if (!keep) { const g = cropEntry.current; if (JSON.stringify(g) !== JSON.stringify(geo)) setGeo(g, 'geo.cancel'); }
     setCropLayout(null); setMode('adjust');
   };
   const aspectLabel = geo.aspect === 'free' || geo.aspect === 'orig' || geo.aspect === 'custom' ? t(`crop.aspect.${geo.aspect}` as MessageKey) : geo.aspect;

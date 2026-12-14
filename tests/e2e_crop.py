@@ -73,7 +73,9 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/c-08-adjust.png')
     # ✕ restores what was there when crop opened
     page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.5)
-    page.click('.chip-btn:has-text("16:9")'); time.sleep(0.5); page.click('[aria-label="Vágás elvetése"]'); time.sleep(0.6)
+    page.click('.chip-btn:has-text("16:9")'); time.sleep(0.5); page.click('[aria-label="Vágás elvetése"]'); time.sleep(0.8)
+    res['after_cancel_in_adjust'] = page.locator('.ed-cat').count() > 0
+    page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.8)
     res['after_cancel'] = {'label': page.inner_text('header .chip-btn'), 'still_crop': page.locator('[data-crop=frame]').count() == 1}
     page.screenshot(path=f'{OUT}/c-08b-cancel.png')
     # straighten then level again: double tap on the dial, and the 0° button
