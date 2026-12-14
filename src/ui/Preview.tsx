@@ -8,10 +8,12 @@ interface Props {
   onHoldOriginal: (on: boolean) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onTap?: () => void;
+  bottomInset?: number; // height covered by a floating panel; small images centre above it, tall ones run under it
   children?: ReactNode;
 }
 
-export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, children }: Props) {
+export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, children }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ z: 1, x: 0, y: 0 });
@@ -24,6 +26,8 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, child
   const maxFingers = useRef(0);
   const moved = useRef(false);
   const downAt = useRef(0);
+  const tapTimer = useRef<ReturnType<typeof setTimeout>>();
+  const wasHold = useRef(false);
 
   useEffect(() => {
     // A fresh canvas per mount: transferControlToOffscreen can be called only once per element.
@@ -41,6 +45,7 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, child
   // Fitted image size inside the preview box.
   const fitW = box.w && box.h ? Math.min(box.w, box.h * aspect) : 0;
   const fitH = fitW / (aspect || 1);
+  const lift = Math.max(0, Math.min(bottomInset, box.h - fitH)) / 2;
   const clampView = (z: number, x: number, y: number) => {
     const mx = Math.max(0, (fitW * z - box.w) / 2), my = Math.max(0, (fitH * z - box.h) / 2);
     return { z, x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
@@ -51,8 +56,8 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, child
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
     maxFingers.current = Math.max(maxFingers.current, pts.current.size);
     if (pts.current.size === 1) {
-      moved.current = false; downAt.current = performance.now();
-      holdTimer.current = setTimeout(() => { if (!moved.current && pts.current.size === 1) { holding.current = true; onHoldOriginal(true); } }, 380);
+      moved.current = false; downAt.current = performance.now(); wasHold.current = false;
+      holdTimer.current = setTimeout(() => { if (!moved.current && pts.current.size === 1) { holding.current = true; wasHold.current = true; onHoldOriginal(true); navigator.vibrate?.(8); } }, 350);
     } else {
       clearTimeout(holdTimer.current);
       startPinch();
@@ -89,10 +94,11 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, child
       if (!moved.current && quick) {
         if (maxFingers.current === 2) onUndo();
         else if (maxFingers.current === 3) onRedo();
-        else if (maxFingers.current === 1) {
+        else if (maxFingers.current === 1 && !wasHold.current) {
+          // Single tap toggles the editing controls; a second tap within 280 ms makes it a double tap (zoom) instead.
           const now = performance.now();
-          if (now - lastTap.current < 300) { setView((v) => (v.z > 1 ? { z: 1, x: 0, y: 0 } : { z: 2, x: 0, y: 0 })); lastTap.current = 0; }
-          else lastTap.current = now;
+          if (now - lastTap.current < 280) { clearTimeout(tapTimer.current); setView((v) => (v.z > 1 ? { z: 1, x: 0, y: 0 } : { z: 2, x: 0, y: 0 })); lastTap.current = 0; }
+          else { lastTap.current = now; tapTimer.current = setTimeout(() => onTap?.(), 280); }
         }
       }
       maxFingers.current = 0;
@@ -100,10 +106,10 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, child
   };
 
   return (
-    <div ref={wrap} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-      style={{ position: 'relative', flex: '1 1 auto', minHeight: 0, background: '#000', overflow: 'hidden', touchAction: 'none' }}>
+    <div ref={wrap} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()}
+      style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden', touchAction: 'none', WebkitTouchCallout: 'none' } as React.CSSProperties}>
       <div ref={canvasHost} style={{ position: 'absolute', left: '50%', top: '50%', width: fitW, height: fitH,
-        transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y}px)) scale(${view.z})`, transformOrigin: 'center', imageRendering: view.z > 2 ? 'pixelated' : 'auto' }} />
+        transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y - (view.z > 1 ? 0 : lift)}px)) scale(${view.z})`, transition: 'transform .18s', transformOrigin: 'center', imageRendering: view.z > 2 ? 'pixelated' : 'auto' }} />
       {children}
     </div>
   );

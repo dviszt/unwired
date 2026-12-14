@@ -46,6 +46,14 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [compare, setCompare] = useState(false);
   const [clipping, setClipping] = useState(false);
   const [active, setActive] = useState<keyof BasicParams | null>(null);
+  const [chrome, setChrome] = useState(true); // tap the photo to hide/show the editing controls
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const [bottomH, setBottomH] = useState(125);
+  useEffect(() => {
+    const el = bottomRef.current; if (!el) return;
+    const ro = new ResizeObserver(() => setBottomH(el.getBoundingClientRect().height));
+    ro.observe(el); return () => ro.disconnect();
+  }, []);
   const [loading, setLoading] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState<{ percent: number; phase: 'render' | 'encode' } | null>(null);
@@ -136,14 +144,17 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   };
 
   const saveLabel = save === 'saving' || save === 'pending' ? t('saving') : save === 'error' ? t('error.generic') : t('saved');
-  const dim = active ? { opacity: 0, pointerEvents: 'none' as const } : undefined;
-  const fade = { transition: 'opacity .15s' };
+  const hideAll = !chrome;
+  const dim = active || hideAll ? { opacity: 0, pointerEvents: 'none' as const } : undefined;
+  const fade = { transition: 'opacity .18s' };
   const activeDef = active ? [...SLIDERS.light, ...SLIDERS.color].find((d) => d.key === active) : undefined;
   const toggleStyle = (on: boolean) => (on ? { color: 'var(--volt)', background: 'var(--surface-2)' } : undefined);
+  const top = 'calc(env(safe-area-inset-top) + var(--header-h))';
+  const bottom = `calc(env(safe-area-inset-bottom) + ${bottomH}px)`;
 
   return (
-    <div className="app">
-      <header className="hdr" style={{ ...fade, ...dim }}>
+    <div className="app" style={{ display: 'block', padding: 0 }}>
+      <header className="hdr" style={{ position: 'absolute', left: 0, right: 0, top: 0, paddingTop: 'calc(6px + env(safe-area-inset-top))', height: top, zIndex: 3, background: 'var(--surface-0)', ...fade, ...dim }}>
         <button className="icon-btn" aria-label={t('common.back')} onClick={() => void leave()}><IconBack /></button>
         <h1 className="hdr-title" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{project.name}</h1>
         <span style={{ flex: 1 }} />
@@ -154,23 +165,29 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         <button className="btn btn-primary" onClick={() => { setExportResult(null); setExportOpen(true); }} disabled={loading} style={{ padding: '0 12px' }}>{t('export.title')}</button>
       </header>
 
-      <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo}>
-        <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', gap: 6, pointerEvents: 'none', ...fade, ...dim }}>
-          <span className="chip">{(asset?.mime.split('/')[1] || 'img').toUpperCase().replace('JPEG', 'JPG')}</span>
-          {(holdOriginal || compare) && <span className="chip" style={{ background: 'var(--volt)', color: 'var(--on-volt)' }}>{t('develop.holdForOriginal')}</span>}
-          {readOnly && <span className="chip">read-only</span>}
-        </div>
-        <div style={{ position: 'absolute', right: 12, top: 12, pointerEvents: 'none', ...fade, ...dim }}><Histogram data={hist} label={t('develop.histogram')} /></div>
-        {activeDef && (
-          <div aria-live="polite" style={{ position: 'absolute', left: '50%', top: 12, transform: 'translateX(-50%)', padding: '6px 12px', borderRadius: 'var(--radius-md)', background: 'rgba(16,17,20,.86)', fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', pointerEvents: 'none' }}>
-            {t(`develop.param.${activeDef.key}` as MessageKey)}: <span className="mono" style={{ color: 'var(--volt)' }}>{formatSigned(t.lang, params[activeDef.key], activeDef.digits)}</span>
+      {/* The photo fills everything between the header and the bottom bars; the slider panel floats over its lower part. */}
+      <div style={{ position: 'absolute', left: 0, right: 0, top: hideAll ? 0 : top, bottom: hideAll ? 0 : bottom, zIndex: 1 }}>
+        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => setChrome((c) => !c)} bottomInset={hideAll ? 0 : 184}>
+          <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', gap: 6, pointerEvents: 'none' }}>
+            {!active && !hideAll && <span className="chip">{(asset?.mime.split('/')[1] || 'img').toUpperCase().replace('JPEG', 'JPG')}</span>}
+            {(holdOriginal || compare) && <span className="chip" style={{ background: 'var(--volt)', color: 'var(--on-volt)' }}>{t('develop.holdForOriginal')}</span>}
+            {readOnly && <span className="chip">read-only</span>}
           </div>
-        )}
-        <span className="chip" aria-live="polite" style={{ position: 'absolute', left: 12, bottom: 12, pointerEvents: 'none', color: 'var(--text-muted)', ...fade, ...dim }}>{saveLabel}</span>
-        {loading && <div role="status" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>{t('develop.opening')}</div>}
-      </Preview>
+          <div style={{ position: 'absolute', right: 12, top: 12, pointerEvents: 'none', ...fade, ...dim }}><Histogram data={hist} label={t('develop.histogram')} /></div>
+          {activeDef && (
+            <div aria-live="polite" style={{ position: 'absolute', left: '50%', top: 12, transform: 'translateX(-50%)', padding: '6px 12px', borderRadius: 'var(--radius-md)', background: 'rgba(16,17,20,.86)', fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', pointerEvents: 'none' }}>
+              {t(`develop.param.${activeDef.key}` as MessageKey)}: <span className="mono" style={{ color: 'var(--volt)' }}>{formatSigned(t.lang, params[activeDef.key], activeDef.digits)}</span>
+            </div>
+          )}
+          {loading && <div role="status" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>{t('develop.opening')}</div>}
+        </Preview>
+      </div>
 
-      <div className="dev-panel" style={{ background: active ? 'transparent' : 'var(--surface-1)', ...fade }}>
+      <div className="dev-panel" style={{ position: 'absolute', left: 0, right: 0, bottom, zIndex: 2,
+        background: active ? 'linear-gradient(to bottom, transparent, rgba(0,0,0,.45))' : 'rgba(25,27,31,.74)',
+        backdropFilter: active ? 'none' : 'blur(14px)', WebkitBackdropFilter: active ? 'none' : 'blur(14px)',
+        transition: 'opacity .18s, background .18s', opacity: hideAll ? 0 : 1, pointerEvents: hideAll ? 'none' : undefined } as React.CSSProperties}>
+        <span className="chip" aria-live="polite" style={{ position: 'absolute', right: 20, top: -34, color: 'var(--text-muted)', pointerEvents: 'none', ...fade, ...(active ? { opacity: 0 } : undefined) }}>{saveLabel}</span>
         {(tab === 'light' || tab === 'color') ? SLIDERS[tab].map((d) => (
           <Slider key={d.key} id={`s-${d.key}`} label={t(`develop.param.${d.key}` as MessageKey)} value={params[d.key]} min={d.min} max={d.max} step={d.step} digits={d.digits} track={d.track}
             hidden={!!active && active !== d.key} onActive={(on) => setActive(on ? d.key : null)} onChange={(v) => setBasic(d.key, v)} onEnd={endGesture} />
@@ -179,19 +196,20 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         )}
       </div>
 
-      <div className="cat-bar" role="tablist" aria-label={t('workspace.develop')} style={{ ...fade, ...dim }}>
-        <button className="cat" onClick={auto} disabled={loading || readOnly}><IconAuto />{t('develop.auto.short')}</button>
-        <span aria-hidden="true" style={{ width: 1, alignSelf: 'stretch', margin: '10px 2px', background: 'var(--surface-2)', flex: '0 0 1px' }} />
-        {CATS.map(({ id, icon: Icon }) => (
-          <button key={id} role="tab" className="cat" aria-selected={tab === id} onClick={() => setTab(id)}><Icon />{t(`develop.tab.${id}` as MessageKey)}</button>
-        ))}
+      <div ref={bottomRef} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: 'env(safe-area-inset-bottom)', zIndex: 3, background: 'var(--surface-0)', ...fade, ...dim }}>
+        <div className="cat-bar" role="tablist" aria-label={t('workspace.develop')}>
+          <button className="cat" onClick={auto} disabled={loading || readOnly}><IconAuto />{t('develop.auto.short')}</button>
+          <span aria-hidden="true" style={{ width: 1, alignSelf: 'stretch', margin: '10px 2px', background: 'var(--surface-2)', flex: '0 0 1px' }} />
+          {CATS.map(({ id, icon: Icon }) => (
+            <button key={id} role="tab" className="cat" aria-selected={tab === id} onClick={() => setTab(id)}><Icon />{t(`develop.tab.${id}` as MessageKey)}</button>
+          ))}
+        </div>
+        <nav className="nav" aria-label={t('workspace.develop')} style={{ height: 'var(--nav-h)', display: 'grid' }}>
+          <button className="nav-item" aria-current="page"><IconSun />{t('workspace.develop')}</button>
+          <button className="nav-item" disabled title={t('library.soon', { version: 'M3' })}><IconLayers />{t('workspace.compose')}</button>
+          <button className="nav-item" disabled title={t('library.soon', { version: 'M4' })}><IconPlay />{t('workspace.animate')}</button>
+        </nav>
       </div>
-
-      <nav className="nav" aria-label={t('workspace.develop')} style={{ ...fade, ...dim }}>
-        <button className="nav-item" aria-current="page"><IconSun />{t('workspace.develop')}</button>
-        <button className="nav-item" disabled title={t('library.soon', { version: 'M3' })}><IconLayers />{t('workspace.compose')}</button>
-        <button className="nav-item" disabled title={t('library.soon', { version: 'M4' })}><IconPlay />{t('workspace.animate')}</button>
-      </nav>
 
       {exportOpen && <ExportSheet name={project.name} busy={exportBusy} result={exportResult} onStart={startExport} onClose={() => setExportOpen(false)} />}
     </div>

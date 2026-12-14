@@ -33,7 +33,7 @@ interface Props {
 export function Slider({ id, label, value, min, max, step = 1, digits = 0, defaultValue = 0, track = 'neutral', hidden, onChange, onEnd, onActive }: Props) {
   const t = useT();
   const trackRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; v: number; axis: 'x' | 'y' | null } | null>(null);
+  const drag = useRef<{ x: number; y: number; lastX: number; v: number; axis: 'x' | 'y' | null } | null>(null);
   const lastTap = useRef(0);
   const [editing, setEditing] = useState(false);
   const range = max - min;
@@ -55,7 +55,7 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
     const now = performance.now();
     if (now - lastTap.current < 300) { onChange(defaultValue); onEnd(); lastTap.current = 0; drag.current = null; return; }
     lastTap.current = now;
-    drag.current = { x: e.clientX, y: e.clientY, v: value, axis: null };
+    drag.current = { x: e.clientX, y: e.clientY, lastX: e.clientX, v: value, axis: null };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current; if (!d || !trackRef.current) return;
@@ -65,14 +65,17 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
       d.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
       if (d.axis === 'y') { drag.current = null; return; } // let the panel scroll
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      d.x = e.clientX; d.y = e.clientY;
+      d.x = e.clientX; d.y = e.clientY; d.lastX = e.clientX;
       lastTap.current = 0;
       onActive?.(true);
       return;
     }
+    // Incremental: each movement adds to the running value, so switching to fine mode never makes the thumb jump.
     const w = trackRef.current.getBoundingClientRect().width;
     const fine = Math.abs(e.clientY - d.y) > 48 ? 0.25 : 1;
-    set(d.v + (dx / w) * range * fine);
+    d.v = Math.min(max, Math.max(min, d.v + ((e.clientX - d.lastX) / w) * range * fine));
+    d.lastX = e.clientX;
+    set(d.v);
   };
   const onPointerUp = () => finish(drag.current?.axis === 'x');
 

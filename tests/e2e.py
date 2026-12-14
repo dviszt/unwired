@@ -58,6 +58,27 @@ with sync_playwright() as p:
     page.mouse.up(); time.sleep(0.3)
     res['contrast_after_drag'] = page.inner_text('#s-contrast >> xpath=..').split('\n')
     page.screenshot(path=f'{OUT}/03c-after-drag.png')
+    # moving the finger up past the fine-control threshold mid-drag must not make the value jump
+    page.locator('#s-highlights').scroll_into_view_if_needed(); box = page.locator('#s-highlights').bounding_box(); cx, cy = box['x'] + box['width'] / 2, box['y'] + 18
+    vals = []
+    page.mouse.move(cx, cy); page.mouse.down(); page.mouse.move(cx + 20, cy, steps=3)
+    for i in range(1, 9):
+        page.mouse.move(cx + 20 + i * 6, cy - i * 10)
+        vals.append(page.evaluate("document.getElementById('s-highlights').getAttribute('aria-valuenow')"))
+    page.mouse.up(); time.sleep(0.2)
+    res['fine_drag_values'] = vals
+    # single tap on the photo hides the controls, a second tap brings them back
+    pv = page.locator('canvas[aria-hidden=true]').bounding_box()
+    page.mouse.click(pv['x'] + pv['width'] / 2, pv['y'] + 40); time.sleep(0.6)
+    res['tap_hides_header'] = page.evaluate("getComputedStyle(document.querySelector('header')).opacity")
+    page.screenshot(path=f'{OUT}/03d-hidden.png')
+    page.mouse.click(pv['x'] + pv['width'] / 2, pv['y'] + 40); time.sleep(0.6)
+    res['tap_shows_header'] = page.evaluate("getComputedStyle(document.querySelector('header')).opacity")
+    # long press shows the original
+    pv = page.locator('canvas[aria-hidden=true]').bounding_box()
+    page.mouse.move(pv['x'] + pv['width'] / 2, pv['y'] + 40); page.mouse.down(); time.sleep(0.7)
+    res['long_press_original'] = page.locator('text=Eredeti').count()
+    page.mouse.up(); time.sleep(0.3)
     t0 = time.time()
     page.click('button.cat:has-text("Auto")'); time.sleep(0.8)
     page.screenshot(path=f'{OUT}/04-develop-auto.png')
@@ -89,6 +110,12 @@ with sync_playwright() as p:
     page.wait_for_selector('text=Expozíció'); page.click('[role=tab]:has-text("Szín")')
     res['temperature_after_reload'] = page.inner_text('#s-temperature >> xpath=..').split('\n')
     page.click('[aria-label="Vissza"]')
+    # portrait photo runs under the translucent panel
+    page.set_input_files('input[type=file]', f'{OUT}/portrait.jpg')
+    page.wait_for_selector('text=Expozíció', timeout=30000)
+    page.wait_for_function("() => !document.body.innerText.includes('Fotó megnyitása')", timeout=30000)
+    time.sleep(3); page.screenshot(path=f'{OUT}/09-portrait.png')
+    page.click('[aria-label="Vissza"]'); page.wait_for_selector('text=Legutóbbi projektek')
     page.click('[aria-label="Beállítások"]')
     page.click('button:has-text("English")'); time.sleep(0.3)
     page.screenshot(path=f'{OUT}/08-settings-en.png', full_page=True)
