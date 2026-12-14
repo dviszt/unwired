@@ -7,7 +7,8 @@ import { logError } from '../util/log';
 import { Wordmark, Mark } from './Brand';
 import { NewCanvasSheet } from './paint/NewCanvas';
 import { NewMotionSheet } from './motion/NewMotion';
-import { IconSettings, IconSun, IconLayers, IconPlay, IconPlus, IconTrash } from './icons';
+import { NewVideoSheet } from './video/NewVideo';
+import { IconSettings, IconSun, IconLayers, IconPlay, IconPlus, IconTrash, IconVideo } from './icons';
 
 export function Library({ refreshKey }: { refreshKey: number }) {
   const t = useT();
@@ -17,6 +18,7 @@ export function Library({ refreshKey }: { refreshKey: number }) {
   const [busy, setBusy] = useState(false);
   const [newCanvas, setNewCanvas] = useState(false);
   const [newMotion, setNewMotion] = useState(false);
+  const [newVideo, setNewVideo] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   const load = async () => {
@@ -63,12 +65,13 @@ export function Library({ refreshKey }: { refreshKey: number }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '0 20px' }}>
           <StartCard icon={<IconSun />} accent title={t('library.start.develop')} desc={t('library.start.develop.desc')} onClick={() => input.current?.click()} />
           <StartCard icon={<IconLayers />} title={t('library.start.compose')} desc={t('library.start.compose.desc')} onClick={() => setNewCanvas(true)} />
+          <StartCard icon={<IconVideo />} title={t('library.start.video')} desc={t('library.start.video.desc')} onClick={() => setNewVideo(true)} />
           <StartCard icon={<IconPlay />} title={t('library.start.animate')} desc={t('library.start.animate.desc')} onClick={() => setNewMotion(true)} />
         </div>
 
         <h2 className="label-mono" style={{ padding: '24px 20px 12px' }}>{t('library.recent')}</h2>
         {items && items.length === 0 && <p className="muted" style={{ margin: 0, padding: '0 20px' }}>{t('library.empty')}</p>}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, padding: '0 20px' }}>
+        <div className="lib-grid" style={{ display: 'grid', gap: 12, padding: '0 20px' }}>
           {items?.map((p) => (
             <div key={p.id} style={{ position: 'relative' }}>
               <button onClick={() => void open(p.id)} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -93,6 +96,7 @@ export function Library({ refreshKey }: { refreshKey: number }) {
         <button className="btn btn-primary btn-block" disabled={busy} onClick={() => input.current?.click()}><IconPlus width={20} height={20} />{t('library.import')}</button>
         {newCanvas && <NewCanvasSheet onClose={() => setNewCanvas(false)} />}
         {newMotion && <NewMotionSheet onClose={() => setNewMotion(false)} />}
+        {newVideo && <NewVideoSheet onClose={() => setNewVideo(false)} />}
         <input ref={input} type="file" accept={[...PHOTO_TYPES, ...RAW_EXTENSIONS.map((e) => '.' + e)].join(',')} multiple hidden onChange={(e) => void onFiles(e.target.files)} />
       </div>
     </div>

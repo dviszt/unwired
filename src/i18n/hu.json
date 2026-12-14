@@ -385,5 +385,7 @@
   "wb.shade": "Árnyék",
   "wb.tungsten": "Izzólámpa",
   "wb.fluorescent": "Fénycső",
-  "wb.flash": "Vaku"
+  "wb.flash": "Vaku",
+  "library.start.video": "Videó szerkesztése",
+  "library.start.video.desc": "Idővonal, vágás, szín, hang, automatikus vágás"
 }

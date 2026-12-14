@@ -12,7 +12,7 @@ export interface ToolInput {
   up: (p: PenSample, e: PointerEvent) => void;
   cancel: () => void;
 }
-export interface CanvasHandle { fit: () => void; focus: (r: { x: number; y: number; w: number; h: number }, bottom: number) => void; view: () => View; toDoc: (cx: number, cy: number) => [number, number]; toScreen: (x: number, y: number) => [number, number]; redraw: () => void; el: () => HTMLDivElement | null }
+export interface CanvasHandle { fit: () => void; focus: (r: { x: number; y: number; w: number; h: number }, bottom: number, right?: number) => void; view: () => View; toDoc: (cx: number, cy: number) => [number, number]; toScreen: (x: number, y: number) => [number, number]; redraw: () => void; el: () => HTMLDivElement | null }
 interface Props {
   doc: PaintDoc; input: ToolInput | null; penOnly: boolean; onPen: () => void;
   onUndo: () => void; onRedo: () => void; onEyedrop: (x: number, y: number, done: boolean) => void;
@@ -51,9 +51,9 @@ export const CanvasView = forwardRef<CanvasHandle, Props>(function CanvasView(p,
   };
 
   /** Shows a part of the picture in the space left above a panel `bottom` px tall. */
-  const focus = (r: { x: number; y: number; w: number; h: number }, bottom: number) => {
+  const focus = (r: { x: number; y: number; w: number; h: number }, bottom: number, right = 0) => {
     const el = host.current; if (!el) return;
-    const top = 56, W = el.clientWidth, H = Math.max(80, el.clientHeight - bottom - top);
+    const top = 56, W = Math.max(80, el.clientWidth - right), H = Math.max(80, el.clientHeight - bottom - top);
     const s = Math.min((W - 16) / r.w, (H - 16) / r.h);
     view.current = { s, r: 0, x: W / 2 - (r.x + r.w / 2) * s, y: top + H / 2 - (r.y + r.h / 2) * s };
     draw(); props.current.onView?.(view.current);

@@ -64,6 +64,7 @@ const fmt = (lang: 'hu' | 'en', key: ParamKey, v: number) => {
 };
 const isChanged = (p: BasicParams, keys: ParamKey[]) => keys.some((k) => Math.abs(p[k] - DEFAULTS[k]) > 1e-6);
 
+const LAND = '(orientation: landscape) and (max-height: 620px)', SIDE = 'min(360px, 42vw)';
 export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const t = useT();
   const { project, canUndo, canRedo, save, readOnly, setBasic, setLook, addAsset, endGesture, undo, redo, close, showToast } = useApp();
@@ -79,6 +80,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [loading, setLoading] = useState<string | null>('develop.opening');
   const [active, setActive] = useState<string | null>(null);
   const [chrome, setChrome] = useState(true);
+  const [land, setLand] = useState(() => matchMedia(LAND).matches); // phone held sideways: panel on the right
+  useEffect(() => { const m = matchMedia(LAND); const f = () => setLand(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
   const [menu, setMenu] = useState(false);
   const [sheet, setSheet] = useState<'export' | 'info' | 'help' | 'copy' | null>(null);
   const [userPresetsVersion, setUserPresetsVersion] = useState(0);
@@ -824,7 +827,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       onMove={(x, y) => pickAt(pick, x, y)} onAccept={() => endPick(true)} />
   );
   const cropView = mode === 'crop' && !loading ? (
-    <CropView geo={geo} W={srcW} H={srcH} top={64} bottom={panelH} grid={active === 'angle' || active === 'dial' ? 'fine' : 'thirds'} locked={geo.aspect !== 'free'}
+    <CropView geo={geo} W={srcW} H={srcH} top={64} bottom={land ? 8 : panelH} grid={active === 'angle' || active === 'dial' ? 'fine' : 'thirds'} locked={geo.aspect !== 'free'}
       labels={{ frame: t('develop.mode.crop'), dial: t('crop.straighten'), auto: t('crop.auto'), lock: t('crop.lock'), unlock: t('crop.unlock'), rotate: t('crop.rotate'), more: t('menu.title'), level: t('crop.level') }}
       instant={active === 'angle'}
       onChange={(g, k) => setGeo(g, k, k)} onEnd={endGesture} onLayout={setCropLayout} onDial={(on) => setActive(on ? 'dial' : null)}
@@ -839,9 +842,9 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const catChanged = (c: Cat) => isChanged(params, CAT_KEYS[c]) || (c === 'light' && !isIdentityCurve(data.curve)) || (c === 'color' && isChanged(params, COLOR_EXTRA));
 
   return (
-    <div className="app" style={{ display: 'block', padding: 0, background: '#000' }}>
-      <div style={{ position: 'absolute', left: 0, right: 0, top: hideAll ? 0 : top, bottom: hideAll ? 0 : barsSpace, zIndex: 1 }}>
-        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll || panelAway ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'} overlay={pick ? pickerOverlay : mode === 'remove' ? removeOverlayEl : maskOverlayEl} paint={paintHandlers ?? removeHandlers}>
+    <div className={'app' + (land ? ' ed-land' : '')} style={{ display: 'block', padding: 0, background: '#000' }}>
+      <div style={{ position: 'absolute', left: 0, right: land && !hideAll ? SIDE : 0, top: hideAll ? 0 : land ? 52 : top, bottom: hideAll ? 0 : land ? 0 : barsSpace, zIndex: 1 }}>
+        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll || panelAway || land ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'} overlay={pick ? pickerOverlay : mode === 'remove' ? removeOverlayEl : maskOverlayEl} paint={paintHandlers ?? removeHandlers}>
           {cropView}
           {mode === 'mask' && !loading && !active && !maskAdding && !maskSheet && !hideAll && <>
             <MaskRail masks={masks} selected={curMask?.id ?? null} bottom={(maskCat && curMask ? panelH : 0) + 14}

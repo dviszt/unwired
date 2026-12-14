@@ -38,7 +38,7 @@ export async function mixAudio(comp: MComp, media: Media, rate = 48000): Promise
   return any ? ctx.startRendering() : null;
 }
 
-async function pickVideoCodec(w: number, h: number, fps: number, bitrate: number) {
+export async function pickVideoCodec(w: number, h: number, fps: number, bitrate: number) {
   for (const codec of ['avc1.640033', 'avc1.4d0033', 'avc1.42e033', 'avc1.640028', 'avc1.42e01f']) {
     const cfg: VideoEncoderConfig = { codec, width: w, height: h, bitrate, framerate: fps, hardwareAcceleration: 'prefer-hardware', avc: { format: 'avc' } } as any;
     try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg; } catch { /* next */ }
@@ -47,7 +47,7 @@ async function pickVideoCodec(w: number, h: number, fps: number, bitrate: number
   }
   return null;
 }
-async function pickAudioCodec(rate: number) {
+export async function pickAudioCodec(rate: number) {
   for (const [codec, mux] of [['mp4a.40.2', 'aac'], ['opus', 'opus']] as const) {
     const cfg: AudioEncoderConfig = { codec, sampleRate: rate, numberOfChannels: 2, bitrate: 192000 };
     try { if ((await AudioEncoder.isConfigSupported(cfg)).supported) return { cfg, mux }; } catch { /* next */ }

@@ -22,7 +22,7 @@ const RANGE: Record<string, [number, number, number]> = {
   w: [1, 4000, 1], h: [1, 4000, 1], radius: [0, 500, 1], points: [3, 24, 1], inner: [5, 100, 1], strokeW: [0, 120, 0.5], trimStart: [0, 100, 0.5], trimEnd: [0, 100, 0.5], size: [6, 600, 1], tracking: [-20, 120, 1], animAmount: [0, 100, 1],
   amount: [0, 200, 1], hue: [-180, 180, 1], sat: [-100, 100, 1], light: [-100, 100, 1], bright: [-100, 100, 1], contrast: [-100, 100, 1], blur: [0, 200, 1], radiusFx: [0, 200, 1], dx: [-200, 200, 1], dy: [-200, 200, 1]
 };
-const FX_PROPS: Record<EffectKind, [string, number][]> = {
+const FX_PROPS: Partial<Record<EffectKind, [string, number][]>> = {
   blur: [['amount', 10]], glow: [['radius', 30], ['amount', 100]], shadow: [['dx', 0], ['dy', 20], ['blur', 30]], hsb: [['hue', 0], ['sat', 0], ['light', 0]],
   bc: [['bright', 0], ['contrast', 0]], tint: [['amount', 100]], chroma: [['amount', 12]], mono: [['amount', 100]], invert: [['amount', 100]]
 };
@@ -159,12 +159,12 @@ export function Inspector({ comp, l, t, tab, keySel, onTab, onLayer, onEnd, onCo
               <div className="mo-fx-head"><input type="checkbox" checked={fx.on} onChange={(e) => { onLayer({ effects: l.effects.map((f) => (f.id === fx.id ? { ...f, on: e.target.checked } : f)) }, 'fx.on'); onEnd(); }} /><b>{M.effects[fx.kind]}</b><span style={{ flex: 1 }} />
                 {(fx.kind === 'tint' || fx.kind === 'shadow') && <input type="color" value={(fx.color ?? '#7c4dff').startsWith('#') ? fx.color ?? '#7c4dff' : '#000000'} onChange={(e) => onLayer({ effects: l.effects.map((f) => (f.id === fx.id ? { ...f, color: e.target.value } : f)) }, 'fx.color', `fxc.${fx.id}`)} onBlur={onEnd} />}
                 <button className="icon-btn" aria-label={M.delete} onClick={() => { onLayer({ effects: l.effects.filter((f) => f.id !== fx.id) }, 'fx.delete'); onEnd(); }}><IconTrash width={16} height={16} /></button></div>
-              {FX_PROPS[fx.kind].map(([k, d]) => <PropRow key={k} id={`${fx.id}.${k}`} label={M.props[k] ?? k} p={fx.p[k]} def={d} t={t} range={RANGE[k === 'radius' ? 'radiusFx' : k] ?? [0, 200, 1]} onEnd={onEnd}
+              {(FX_PROPS[fx.kind] ?? []).map(([k, d]) => <PropRow key={k} id={`${fx.id}.${k}`} label={M.props[k] ?? k} p={fx.p[k]} def={d} t={t} range={RANGE[k === 'radius' ? 'radiusFx' : k] ?? [0, 200, 1]} onEnd={onEnd}
                 onChange={(p, gk) => onLayer({ effects: l.effects.map((f) => (f.id === fx.id ? { ...f, p: { ...f.p, [k]: p } } : f)) }, 'fx.prop', gk)} />)}
             </div>
           ))}
           <h3 className="pt-sub">{M.addEffect}</h3>
-          <div className="pt-blends">{(Object.keys(FX_PROPS) as EffectKind[]).map((k) => <button key={k} className="pt-chip" onClick={() => { onLayer({ effects: [...l.effects, effect(k, Object.fromEntries(FX_PROPS[k]), k === 'tint' ? '#7c4dff' : k === 'shadow' ? 'rgba(0,0,0,.6)' : undefined)] }, 'fx.add'); onEnd(); }}>+ {M.effects[k]}</button>)}</div>
+          <div className="pt-blends">{(Object.keys(FX_PROPS) as EffectKind[]).map((k) => <button key={k} className="pt-chip" onClick={() => { onLayer({ effects: [...l.effects, effect(k, Object.fromEntries(FX_PROPS[k]!), k === 'tint' ? '#7c4dff' : k === 'shadow' ? 'rgba(0,0,0,.6)' : undefined)] }, 'fx.add'); onEnd(); }}>+ {M.effects[k]}</button>)}</div>
         </>}
         {tab === 'anim' && <>
           {(['in', 'out'] as const).map((w) => <div key={w}><h3 className="pt-sub">{w === 'in' ? M.inAnim : M.outAnim}</h3>

@@ -2,7 +2,10 @@
 // mattes, effects, motion blur, per-character text animators and shapes with trim paths.
 import { blendOp } from '../paint/types';
 import { val, evalProp } from './anim';
-import type { Media } from './media';
+import { applyGrade, chromaKey, mosaic, gradeIsOff } from '../video/grade';
+/** What the renderer needs from a media store (motion keys by asset, video by clip). */
+export interface MediaLike { need(id: string): void; source(id: string): CanvasImageSource | null; size(id: string): { w: number; h: number } | null }
+type Media = MediaLike;
 import type { Effect, MComp, MLayer } from './types';
 
 type G = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -156,6 +159,8 @@ function drawContent(g: G, l: MLayer, comp: MComp, t: number, media: Media | nul
   switch (l.kind) {
     case 'image': case 'video': {
       const src = l.asset ? media?.source(l.asset) : null;
+      const cl = val(l, 'cropL', t), cr = val(l, 'cropR', t), ct = val(l, 'cropT', t), cb = val(l, 'cropB', t);
+      if (cl || cr || ct || cb) { const x0 = -w / 2 + (w * Math.max(0, cl)) / 100, y0 = -h / 2 + (h * Math.max(0, ct)) / 100; g.beginPath(); g.rect(x0, y0, Math.max(0, w * (1 - (Math.max(0, cl) + Math.max(0, cr)) / 100)), Math.max(0, h * (1 - (Math.max(0, ct) + Math.max(0, cb)) / 100))); g.clip(); }
       if (src) g.drawImage(src, -w / 2, -h / 2, w, h);
       else { g.fillStyle = 'rgba(124,77,255,.35)'; g.fillRect(-w / 2, -h / 2, w, h); }
       break;
@@ -188,7 +193,7 @@ function drawLayer(g: G, comp: MComp, l: MLayer, t: number, media: Media | null,
     }
     drawContent(gg, l, comp, tt, media);
   };
-  const special = l.effects.some((e) => e.on && (e.kind === 'tint' || e.kind === 'chroma'));
+  const special = l.effects.some((e) => e.on && (e.kind === 'tint' || e.kind === 'chroma' || e.kind === 'key' || e.kind === 'mosaic' || (e.kind === 'grade' && e.x && !gradeIsOff(e.x))));
   if (samples === 1 && !special) { g.globalCompositeOperation = blendOp(l.blend); once(g, t, 1); g.globalCompositeOperation = 'source-over'; g.filter = 'none'; return; }
   // render into a temp first (motion blur samples, tint, RGB split)
   const W = g.canvas.width, H = g.canvas.height;
@@ -207,10 +212,23 @@ function drawLayer(g: G, comp: MComp, l: MLayer, t: number, media: Media | null,
     }
   }
   tg.globalCompositeOperation = 'source-over';
+  pixelFx(tg, l.effects, t, W, H, scale);
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.filter = 'none';
   g.globalCompositeOperation = blendOp(l.blend); g.drawImage(tmpC, 0, 0); g.restore();
 }
 
+/** Image-data effects: chroma key, colour grade, mosaic (in that order). */
+function pixelFx(tg: OffscreenCanvasRenderingContext2D, fx: Effect[], t: number, W: number, H: number, scale: number) {
+  const key = fx.find((e) => e.on && e.kind === 'key'), gr = fx.find((e) => e.on && e.kind === 'grade' && e.x && !gradeIsOff(e.x)), mo = fx.find((e) => e.on && e.kind === 'mosaic');
+  if (key || gr) {
+    tg.setTransform(1, 0, 0, 1, 0, 0);
+    const id = tg.getImageData(0, 0, W, H);
+    if (key) { const c = (key.color ?? '#00ff00').match(/[0-9a-f]{2}/gi)?.map((h) => parseInt(h, 16)) ?? [0, 255, 0]; chromaKey(id, [c[0], c[1], c[2]], evalProp(key.p.tol, t, 35), evalProp(key.p.soft, t, 20), evalProp(key.p.spill, t, 50)); }
+    if (gr) applyGrade(id, gr.x, Math.floor(t * 30));
+    tg.putImageData(id, 0, 0);
+  }
+  if (mo) mosaic(tg, W, H, evalProp(mo.p.size, t, 24) * scale);
+}
 export interface RenderOpts { scale: number; motionBlur?: boolean; bg?: boolean }
 /** Renders the comp at time t into g (sized comp × scale). */
 export function renderFrame(g: G, comp: MComp, t: number, media: Media | null, o: RenderOpts) {
@@ -225,6 +243,7 @@ export function renderFrame(g: G, comp: MComp, t: number, media: Media | null, o
     if (l.kind === 'audio' || l.kind === 'null' || !active(l, t) || (solo && !l.solo)) continue;
     const isMatteFor = i + 1 < list.length && list[i + 1].matte !== 'none';
     if (isMatteFor) continue; // a matte is not drawn itself
+    if (l.kind === 'adjust') { applyAdjust(g, l, t, W, H, o.scale); continue; }
     if (l.asset) media?.need(l.asset);
     if (l.matte !== 'none' && i > 0) {
       const mt = list[i - 1];
@@ -250,6 +269,15 @@ export function renderFrame(g: G, comp: MComp, t: number, media: Media | null, o
     drawLayer(g, comp, l, t, media, base, o.scale, !!o.motionBlur);
     g.restore();
   }
+}
+
+/** An adjustment layer: its effects and grade apply to everything drawn below it, mixed by its opacity. */
+function applyAdjust(g: G, l: MLayer, t: number, W: number, H: number, scale: number) {
+  const op = Math.max(0, Math.min(1, val(l, 'opacity', t) / 100)); if (op <= 0) return;
+  tmpA = tmp(tmpA, W, H); const ag = tmpA.getContext('2d')!;
+  ag.filter = filterOf(l.effects, t, scale); ag.drawImage(g.canvas as CanvasImageSource, 0, 0); ag.filter = 'none';
+  pixelFx(ag, l.effects, t, W, H, scale);
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.filter = 'none'; g.globalCompositeOperation = 'source-over'; g.globalAlpha = op; g.drawImage(tmpA, 0, 0); g.restore();
 }
 
 /** Corners (comp px) of a layer's content box at time t, for the on-screen handles. */

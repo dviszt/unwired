@@ -172,3 +172,9 @@ input[type=color] { width: 36px; height: 32px; padding: 0; border: 0; border-rad
 .fc-panel.sliding > :not(.fc-body), .fc-panel.sliding .fc-body > :not(.slider) { opacity: 0; pointer-events: none; transition: opacity .15s; }
 .fc-panel .slider { padding: 2px 0; }
 .fc-panel .fc-tabs button { border-radius: 0; }
+/* phone held sideways: panels and sheets on the right, the picture stays visible */
+@media (orientation: landscape) and (max-height: 620px) {
+  .pt-filter, .fc-panel, .pt-sheet { left: auto; right: 0; top: calc(env(safe-area-inset-top) + 52px); bottom: 0; width: min(380px, 44vw); height: auto; max-height: none; border-radius: 14px 0 0 0; }
+  .fc-panel { height: auto; max-height: none; }
+  .pt-brushes, .pt-layers, .pt-color, .pt-actions { max-height: calc(100vh - 70px); overflow-y: auto; }
+}

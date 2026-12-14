@@ -5,11 +5,11 @@ export type Ease = 'linear' | 'hold' | 'in' | 'out' | 'inOut' | 'back' | 'elasti
 export interface Key { t: number; v: number; e: Ease; bz?: [number, number, number, number] } // easing towards the next key
 export interface Prop { v: number; k?: Key[]; wiggle?: { f: number; a: number }; loop?: 'cycle' | 'pingpong' }
 
-export type LayerKind = 'image' | 'video' | 'text' | 'shape' | 'solid' | 'null' | 'audio';
+export type LayerKind = 'image' | 'video' | 'text' | 'shape' | 'solid' | 'null' | 'audio' | 'adjust';
 export type ShapeKind = 'rect' | 'ellipse' | 'star' | 'polygon' | 'line';
 export type TextAnim = 'none' | 'typewriter' | 'fadeChars' | 'slideChars' | 'scaleChars' | 'wave' | 'blurChars';
-export type EffectKind = 'blur' | 'glow' | 'shadow' | 'hsb' | 'bc' | 'tint' | 'chroma' | 'mono' | 'invert';
-export interface Effect { id: string; kind: EffectKind; on: boolean; p: Record<string, Prop>; color?: string }
+export type EffectKind = 'blur' | 'glow' | 'shadow' | 'hsb' | 'bc' | 'tint' | 'chroma' | 'mono' | 'invert' | 'grade' | 'key' | 'mosaic';
+export interface Effect { id: string; kind: EffectKind; on: boolean; p: Record<string, Prop>; color?: string; x?: any } // x: extra data (a grade's settings)
 export type Matte = 'none' | 'alpha' | 'alphaInv' | 'luma';
 
 export interface MLayer {

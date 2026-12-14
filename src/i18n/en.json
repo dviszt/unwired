@@ -385,5 +385,7 @@
   "wb.shade": "Shade",
   "wb.tungsten": "Tungsten",
   "wb.fluorescent": "Fluorescent",
-  "wb.flash": "Flash"
+  "wb.flash": "Flash",
+  "library.start.video": "Edit a video",
+  "library.start.video.desc": "Timeline, cuts, colour, sound, auto edit"
 }

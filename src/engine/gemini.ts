@@ -42,6 +42,28 @@ export async function geminiEdit(image: Blob, prompt: string): Promise<Blob> {
   const bin = atob(data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
   return new Blob([u], { type: mime });
 }
+/** A text model for transcription (flash first), cached. */
+async function pickTextModel(): Promise<string> {
+  try { const m = localStorage.getItem(MODEL + '.text'); if (m) return m; } catch { /* ignore */ }
+  const b = await call('models?pageSize=200');
+  const ok = ((b.models ?? []) as { name: string; supportedGenerationMethods?: string[] }[]).filter((m) => /gemini/.test(m.name) && !/image|tts|embedding|live|audio/i.test(m.name) && (m.supportedGenerationMethods ?? []).includes('generateContent')).map((m) => m.name.replace(/^models\//, ''));
+  const score = (n: string) => { const v = parseFloat((n.match(/(\d+(\.\d+)?)/) ?? ['0'])[0]); return (/flash/.test(n) && !/lite/.test(n) ? 1000 : /flash/.test(n) ? 500 : 0) + v * 10 - (/preview|exp/.test(n) ? 1 : 0); };
+  ok.sort((x, y) => score(y) - score(x));
+  if (!ok.length) throw new Error('nomodel');
+  try { localStorage.setItem(MODEL + '.text', ok[0]); } catch { /* ignore */ }
+  return ok[0];
+}
+/** Transcribes speech into timed subtitle lines (seconds). Only the sound is sent. */
+export async function geminiCaptions(audio: Blob, lang: string): Promise<{ start: number; end: number; text: string }[]> {
+  const model = await pickTextModel();
+  const prompt = `Transcribe the speech in this audio as subtitles. Reply with JSON only: an array of objects {"start": seconds, "end": seconds, "text": "..."}. Keep each line under 42 characters and under 4 seconds, split long sentences, keep the original language (most likely ${lang === 'en' ? 'English' : 'Hungarian'}), add punctuation, no speaker names, no descriptions of sounds.`;
+  const body = { contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: audio.type || 'audio/mp4', data: await b64(audio) } }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } };
+  const r = await call(`models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', body: JSON.stringify(body) });
+  const text: string = (r?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('');
+  const m = text.match(/\[[\s\S]*\]/); if (!m) throw new Error('nocaptions');
+  const arr = JSON.parse(m[0]);
+  return (Array.isArray(arr) ? arr : []).map((x: any) => ({ start: Number(x.start), end: Number(x.end), text: String(x.text ?? '').trim().slice(0, 200) })).filter((x: any) => Number.isFinite(x.start) && Number.isFinite(x.end) && x.end > x.start && x.text).slice(0, 2000);
+}
 /** Checks a key by listing the models (no photo is sent). */
 export async function testKey(): Promise<string> { return pickModel(true); }
 

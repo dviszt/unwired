@@ -43,7 +43,7 @@ let consentSession = false;
 const COLORS = { lips: ['#b3243f', '#d6456b', '#8a1c3a', '#e07a6a', '#5a1a2a', '#c0506a'], blush: ['#e8657a', '#f08a7a', '#d86a9a', '#c87060'], shadow: ['#7a4a8a', '#5a3a2a', '#3a5a8a', '#b08050', '#2a2a2a'], eye: ['#3a7bd5', '#4caf50', '#8d5524', '#7e57c2', '#9e9e9e', '#00bcd4'], hair: ['#8a3b1e', '#d4a35a', '#2b1b14', '#c0392b', '#7b4bb5', '#e8e2d0', '#3a6bd8', '#e86aa0'] };
 
 export interface PanelHistory { undo: () => void; redo: () => void }
-export function FacePanel({ doc, onClose, onToast, onBusy, onLayer, onFocus, history, hidden, onSliding }: { hidden: boolean; onSliding: (on: boolean) => void; doc: PaintDoc; onClose: () => void; onToast: (s: string) => void; onBusy: (s: string | null) => void; onLayer: (id: string) => void; onFocus: (r: Rect, panelHeight: number) => void; history: { current: PanelHistory | null } }) {
+export function FacePanel({ doc, onClose, onToast, onBusy, onLayer, onFocus, history, hidden, onSliding }: { hidden: boolean; onSliding: (on: boolean) => void; doc: PaintDoc; onClose: () => void; onToast: (s: string) => void; onBusy: (s: string | null) => void; onLayer: (id: string) => void; onFocus: (r: Rect, panelHeight: number, panelWidth: number) => void; history: { current: PanelHistory | null } }) {
   const lang = useLang((s) => s.lang), S = T[lang === 'en' ? 'en' : 'hu'];
   const [faces, setFaces] = useState<Face[] | null>(null);
   const [fi, setFi] = useState(0);
@@ -107,7 +107,7 @@ export function FacePanel({ doc, onClose, onToast, onBusy, onLayer, onFocus, his
     sess.current = { layer: id, rect, base, small: ctxOf(sm).getImageData(0, 0, sw, sh), k };
     setHairMask(null);
     const fr = faceCrop(face.box, doc.W, doc.H, 1.5);
-    requestAnimationFrame(() => onFocus(fr, panel.current?.offsetHeight ?? 300));
+    requestAnimationFrame(() => onFocus(fr, panel.current?.offsetHeight ?? 300, panel.current?.offsetWidth ?? 0));
     return () => { doc.overrides.delete(id); if (!applied.current.has(id) && doc.layer(id)) doc.remove(id); doc.invalidate(); sess.current = null; };
   }, [face]); // eslint-disable-line react-hooks/exhaustive-deps
   const ptsIn = (k: number, r: Rect) => face!.pts.map((v, i) => (v - (i % 2 ? r.y : r.x)) * k);

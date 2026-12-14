@@ -59,7 +59,7 @@ export interface Composition {
   colorSpace: ColorSpace;
 }
 
-export type Workspace = 'develop' | 'compose' | 'animate';
+export type Workspace = 'develop' | 'compose' | 'animate' | 'edit';
 export interface Project {
   schemaVersion: number;
   id: string;

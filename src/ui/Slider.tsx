@@ -106,7 +106,7 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
       clipPath: side === 'l' ? `inset(0 calc(${100 - valPct}% + ${gap}px) 0 0)` : `inset(0 0 0 calc(${valPct}% + ${gap}px))`, transition: glide }} />
   );
   return (
-    <div className="slider" style={{ opacity: hidden ? 0 : 1, pointerEvents: hidden ? 'none' : undefined, transition: 'opacity .15s' }}>
+    <div className={'slider' + (dragging ? ' active' : '')} style={{ opacity: hidden ? 0 : 1, pointerEvents: hidden ? 'none' : undefined, transition: 'opacity .15s' }}>
       <div className="slider-row">
         <label id={`${id}-l`} htmlFor={id}>{label}</label>
         {editing ? (

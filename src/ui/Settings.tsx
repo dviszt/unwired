@@ -8,7 +8,7 @@ import type { DeviceCaps } from '../util/caps';
 import { IconBack } from './icons';
 
 export const SPLASH_KEY = 'unwired.splash';
-export const VERSION = '2.2.2';
+export const VERSION = '2.3.0';
 const LICENSES: [string, string][] = [
   ['React', 'MIT'], ['Zustand', 'MIT'], ['Workbox', 'MIT'], ['Vite', 'MIT'],
   ['Inter', 'SIL OFL 1.1'], ['Unbounded', 'SIL OFL 1.1'], ['JetBrains Mono', 'SIL OFL 1.1'], ['libraw-wasm', 'ISC'], ['LibRaw', 'LGPL 2.1 / CDDL 1.0'], ['ONNX Runtime Web', 'MIT'], ['U²-Net-p', 'Apache 2.0'], ['DeepLabV3 (TF models)', 'Apache 2.0'], ['MediaPipe Selfie Multiclass', 'Apache 2.0'], ['MI-GAN (Picsart)', 'MIT'], ['EfficientDet-Lite0', 'Apache 2.0'], ['MediaPipe Face Mesh', 'Apache 2.0'], ['ag-psd', 'MIT'], ['mp4-muxer', 'MIT']
