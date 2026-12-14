@@ -39,6 +39,15 @@ with sync_playwright() as p:
     page.click('button[aria-label="Arc (FaceApp)"]'); res['detect_s'] = idle(); time.sleep(0.5)
     page.screenshot(path=f'{OUT}/fc-01-panel.png')
     res['tabs'] = page.locator('.fc-panel .mo-tabs button').count()
+    shot = lambda n: np.asarray(Image.open(page.screenshot(path=f'{OUT}/{n}') and f'{OUT}/{n}').convert('RGB')).astype(int)[120:900]
+    s0 = shot('fc-rt0.png')
+    sl0 = page.locator('.fc-panel .pt-hs:has-text("Bőrsimítás") input'); sl0.fill('90'); time.sleep(1.2); s1 = shot('fc-rt1.png')
+    sl0.fill('0'); time.sleep(1.2); s2 = shot('fc-rt2.png')
+    res['roundtrip'] = {'changed_at_90': round(float((np.abs(s1 - s0).sum(-1) > 20).mean()), 4), 'left_at_0': round(float((np.abs(s2 - s0).sum(-1) > 20).mean()), 4)}
+    sl0.fill('70'); time.sleep(1.0)
+    page.click('button[aria-label="Visszavonás"]'); time.sleep(1.2); s3 = shot('fc-rt3.png')
+    res['undo_slider'] = {'value': page.locator('.fc-panel .pt-hs:has-text("Bőrsimítás") .pt-hs-val').inner_text(), 'left': round(float((np.abs(s3 - s0).sum(-1) > 20).mean()), 4)}
+    page.click('button[aria-label="Mégis"]') if page.locator('button[aria-label="Mégis"]').count() else None
     page.click('.fc-panel .pt-chip:has-text("Tökéletesítés")'); time.sleep(0.8)
     page.click('.fc-panel .mo-tabs button:has-text("Smink")'); time.sleep(0.3)
     page.locator('.fc-panel .pt-swatches').first.locator('button').first.click(); time.sleep(0.6)
@@ -48,7 +57,7 @@ with sync_playwright() as p:
     page.click('.fc-panel .mo-tabs button:has-text("Kiegészítő")'); time.sleep(0.3)
     page.click('.fc-panel .pt-chip:has-text("Wayfarer")'); time.sleep(1.2)
     page.screenshot(path=f'{OUT}/fc-02-preview.png')
-    page.click('.fc-panel .pt-chip.primary:has-text("Alkalmaz")'); res['apply_s'] = idle(); time.sleep(0.8)
+    page.click('.fc-panel .fc-ico[aria-label="Alkalmaz"]'); res['apply_s'] = idle(); time.sleep(0.8)
     after = export('fc-after.png')
     H, W = base.shape[:2]
     diff = np.abs(after - base).sum(-1)
@@ -64,11 +73,11 @@ with sync_playwright() as p:
     page.click('.fc-consent .pt-chip.primary:has-text("Küldés")'); idle(); time.sleep(0.8)
     res['sent'] = sent
     res['toast'] = page.locator('.toast').all_inner_texts()
-    page.click('.fc-panel .pt-chip:has-text("Mégse")'); time.sleep(0.5)
+    page.click('.fc-panel .fc-ico[aria-label="Mégse"]'); time.sleep(0.5)
     page.click('button[aria-label="Rétegek"]'); time.sleep(0.3); res['layers_in_ai'] = page.locator('.pt-layer:not(.bg)').all_inner_texts(); page.click('.pt-layers .pt-close')
     page.click('button[aria-label="Arc (FaceApp)"]'); idle(); time.sleep(0.4)
     page.screenshot(path=f'{OUT}/fc-03b.png')
-    page.click('.fc-panel .pt-chip:has-text("Mégse")'); time.sleep(0.5)
+    page.click('.fc-panel .fc-ico[aria-label="Mégse"]'); time.sleep(0.5)
     page.click('button[aria-label="Rétegek"]'); time.sleep(0.3); res['layers_after_ai'] = page.locator('.pt-layer:not(.bg)').all_inner_texts()
     page.screenshot(path=f'{OUT}/fc-03-ai.png'); page.click('.pt-layers .pt-close')
     ai = export('fc-ai.png'); g = (ai[...,1] > 170) & (ai[...,0] < 90) & (ai[...,2] < 130)

@@ -117,7 +117,8 @@ const lum = (d: ArrayLike<number>, i: number) => 0.299 * d[i] + 0.587 * d[i + 1]
 export function renderFace(src: ImageData, pts0: number[], p: FaceParams, hair?: Float32Array | null): ImageData {
   const W = src.width, H = src.height;
   const ops = warpOps(pts0, p);
-  let img = warp(src, ops);
+  // always work on a copy: the caller keeps reusing `src` for every preview
+  let img = ops.length ? warp(src, ops) : new ImageData(new Uint8ClampedArray(src.data), W, H);
   const pts = ops.length ? warpPoints(pts0, ops) : pts0;
   const fw = faceWidth(pts), d = img.data;
   const sel = (fn: (g: Ctx) => void, b: number) => maskOf(W, H, (g) => { g.beginPath(); fn(g); g.fill(); }, b);
@@ -154,8 +155,15 @@ export function renderFace(src: ImageData, pts0: number[], p: FaceParams, hair?:
   if (p.underEye) {
     const off = (idx: number[]) => { const o: number[] = []; for (const i of idx) o.push(pts[i * 2], pts[i * 2 + 1] + fw * 0.07); return o; };
     const m = sel((g) => { for (const L of [LOWER_R, LOWER_L]) { const a = L.map((i) => [pts[i * 2], pts[i * 2 + 1] + fw * 0.012]), b2 = off(L); g.moveTo(a[0][0], a[0][1]); for (const q of a) g.lineTo(q[0], q[1]); for (let i = b2.length - 2; i >= 0; i -= 2) g.lineTo(b2[i], b2[i + 1]); g.closePath(); } }, fw * 0.03);
-    const b = blurred(img, fw * 0.01), k = p.underEye / 100;
-    for (let i = 0; i < W * H; i++) { const w = m[i] * k; if (w < 0.01) continue; const j = i * 4; for (let c = 0; c < 3; c++) { const v = d[j + c] + (b[j + c] - d[j + c]) * w * 0.8; d[j + c] = v + (255 - v) * w * 0.12; } }
+    // lift the dark band up to the brightness of the cheek just below it, instead of painting it lighter
+    const cheek = sel((g) => { for (const L of [LOWER_R, LOWER_L]) { const a = L.map((i) => [pts[i * 2], pts[i * 2 + 1] + fw * 0.1]); g.moveTo(a[0][0], a[0][1]); for (const q of a) g.lineTo(q[0], q[1]); for (let i = a.length - 1; i >= 0; i--) g.lineTo(a[i][0], a[i][1] + fw * 0.06); g.closePath(); } }, 0);
+    let sum = 0, n = 0; for (let i = 0; i < W * H; i++) if (cheek[i] > 0.5) { sum += lum(d, i * 4); n++; }
+    const ref = n ? sum / n : 0, b = blurred(img, fw * 0.012), k = p.underEye / 100;
+    if (n) for (let i = 0; i < W * H; i++) {
+      const w = m[i] * k; if (w < 0.01) continue;
+      const j = i * 4, lift = Math.max(0, ref - lum(b, j)) * w * 0.85;
+      for (let c = 0; c < 3; c++) { const v = d[j + c] + (b[j + c] - d[j + c]) * w * 0.5; d[j + c] = v + lift; }
+    }
   }
   if (p.contour && skin) {
     const k = p.contour / 100;

@@ -14,7 +14,7 @@ import { CanvasView, type CanvasHandle, type ToolInput, type View } from './Canv
 import { VBar, HSlider } from './PaintWidgets';
 import { LayersPanel, BrushPanel, ColorPanel, AdjustPanel, SelectBar, ActionsPanel, TextSheet, type SelTool } from './PaintPanels';
 import { TransformBox, type TransformState } from './TransformBox';
-import { FacePanel } from './FacePanel';
+import { FacePanel, type PanelHistory } from './FacePanel';
 import { useS } from './strings';
 import { IconBack, IconWrench, IconWand, IconSelect, IconMove, IconBrush, IconSmudge, IconEraser, IconLayers, IconUndo, IconRedo, IconPipette, IconSubject } from '../icons';
 import './paint.css';
@@ -50,6 +50,9 @@ export function Paint() {
   const [pickFor, setPickFor] = useState<null | 'filter' | 'color'>(null);
   const [xf, setXf] = useState<TransformState | null>(null);
   const [view, setView] = useState<View | null>(null);
+  const panelHistory = useRef<PanelHistory | null>(null);
+  const undo = () => { if (panelHistory.current) panelHistory.current.undo(); else if (!painter.current?.active) doc?.undo(); };
+  const redo = () => { if (panelHistory.current) panelHistory.current.redo(); else doc?.redo(); };
   const [textEdit, setTextEdit] = useState<{ id: string | null; spec: TextSpec } | null>(null);
   const [drop, setDrop] = useState<{ x: number; y: number } | null>(null);
   const cv = useRef<CanvasHandle>(null);
@@ -433,7 +436,7 @@ export function Paint() {
   return (
     <div className="app pt-app">
       <CanvasView ref={cv} doc={doc} input={input} penOnly={penOnly} onPen={() => { if (!penSeen) setPenSeen(true); }}
-        onUndo={() => { if (!painter.current?.active) doc.undo(); }} onRedo={() => doc.redo()} onEyedrop={onEyedrop} onHover={onHover} onView={setView}
+        onUndo={undo} onRedo={redo} onEyedrop={onEyedrop} onHover={onHover} onView={setView}
         cursor={cursor} symmetry={symmetry} selectionKey={selKey + rev} bottom={tool === 'select' ? 120 : 0}
         overlay={(v, toScreen) => <>
           {drag && <svg className="pt-ov" aria-hidden="true">{(() => {
@@ -449,6 +452,9 @@ export function Paint() {
       {/* top bar */}
       <div className="pt-top" data-ui>
         <button className="pt-tb" aria-label={S.back} onClick={() => void leave()}><IconBack /></button>
+        <button className="pt-tb" aria-label={S.undo} disabled={panel !== 'face' && !doc.canUndo} onClick={undo}><IconUndo /></button>
+        <button className="pt-tb" aria-label={S.redo} disabled={panel !== 'face' && !doc.canRedo} onClick={redo}><IconRedo /></button>
+        <span className="pt-sep" />
         <button className="pt-tb" aria-label={S.actions} aria-pressed={panel === 'actions'} onClick={() => setPanel(panel === 'actions' ? null : 'actions')}><IconWrench /></button>
         <button className="pt-tb" aria-label={S.adjust} aria-pressed={panel === 'adjust' || !!filter} onClick={() => setPanel(panel === 'adjust' ? null : 'adjust')}><IconWand /></button>
         <button className="pt-tb" aria-label={S.face} aria-pressed={panel === 'face'} onClick={() => setPanel(panel === 'face' ? null : 'face')}><IconSubject /></button>
@@ -463,13 +469,11 @@ export function Paint() {
       </div>
 
       {/* side bar: size, eyedropper, opacity, undo / redo */}
-      {(tool === 'brush' || tool === 'smudge' || tool === 'eraser') && (
+      {(tool === 'brush' || tool === 'smudge' || tool === 'eraser') && panel !== 'face' && (
         <div className="pt-side" data-ui>
           <VBar label={S.size} value={Math.sqrt(cfg.size / sizeMax) * 100} min={0.5} max={100} onChange={(v) => setCfg({ size: Math.max(1, Math.round((v / 100) ** 2 * sizeMax)) })} format={() => `${cfg.size} px`} />
           <button className="pt-side-btn" aria-label={S.eyedrop} aria-pressed={pickFor === 'color'} onClick={() => setPickFor(pickFor ? null : 'color')}><IconPipette /></button>
           <VBar label={S.opacity} value={cfg.opacity * 100} min={1} max={100} onChange={(v) => setCfg({ opacity: v / 100 })} format={(v) => `${Math.round(v)}%`} />
-          <button className="pt-side-btn" aria-label={S.undo} disabled={!doc.canUndo} onClick={() => doc.undo()}><IconUndo /></button>
-          <button className="pt-side-btn" aria-label={S.redo} disabled={!doc.canRedo} onClick={() => doc.redo()}><IconRedo /></button>
         </div>
       )}
 
@@ -490,7 +494,7 @@ export function Paint() {
         onSymmetry={setSymmetry} onPenOnly={(v) => setPrefs((p) => ({ ...p, penOnly: v }))} onAddPhoto={() => fileIn.current?.click()}
         onAddText={() => { setTextEdit({ id: null, spec: newTextSpec() }); setPanel('text'); }}
         onFill={() => { setTool('fill'); setPanel(null); }} onLiquify={() => { setTool('liquify'); setPanel(null); }} onGradient={() => { setTool('gradient'); setPanel(null); }} onClose={() => setPanel(null)} onToast={showToast} onBusy={setBusy} />}
-      {panel === 'face' && <FacePanel doc={doc} onClose={() => setPanel(null)} onToast={showToast} onBusy={setBusy} onLayer={(id) => setActive(id)} />}
+      {panel === 'face' && <FacePanel doc={doc} history={panelHistory} onFocus={(r, h) => cv.current?.focus(r, h)} onClose={() => { setPanel(null); requestAnimationFrame(() => cv.current?.fit()); }} onToast={showToast} onBusy={setBusy} onLayer={(id) => { setActive(id); requestAnimationFrame(() => cv.current?.fit()); }} />}
       {panel === 'text' && textEdit && <TextSheet spec={textEdit.spec} isNew={!textEdit.id} onSave={(s) => saveText(textEdit.id, s)} onClose={() => { setTextEdit(null); setPanel(null); }} />}
 
       {xf && (

@@ -12,7 +12,7 @@ import { logError } from '../../util/log';
 
 type Tab = 'retouch' | 'makeup' | 'shape' | 'eyes' | 'hair' | 'light' | 'extras' | 'ai';
 const T = {
-  hu: { title: 'Arc', finding: 'Arcok keresése…', none: 'Nem találtam arcot a képen.', face: 'Arc', apply: 'Alkalmaz', cancel: 'Mégse', perfect: '✨ Tökéletesítés', reset: 'Alaphelyzet', working: 'Feldolgozás…',
+  hu: { title: 'Arc', finding: 'Arcok keresése…', none: 'Nem találtam arcot a képen.', face: 'Arc', apply: 'Alkalmaz', cancel: 'Mégse', before: 'Eredeti', perfect: '✨ Tökéletesítés', reset: 'Alaphelyzet', working: 'Feldolgozás…',
     tabs: { retouch: 'Retus', makeup: 'Smink', shape: 'Formálás', eyes: 'Szem, fog', hair: 'Haj', light: 'Fény', extras: 'Kiegészítő', ai: 'AI átalakítás' },
     smooth: 'Bőrsimítás', blemish: 'Pattanás, folt', underEye: 'Szem alatti karikák', contour: 'Kontúr és highlight', teeth: 'Fogfehérítés', eyeBright: 'Szemfényesítés', eyeColor: 'Szemszín', eyeAmt: 'Szemszín erőssége', off: 'Ki',
     lips: 'Rúzs', gloss: 'Szájfény', blush: 'Pirosító', shadow: 'Szemhéjfesték', liner: 'Szemhéjtus', brows: 'Szemöldök',
@@ -25,7 +25,7 @@ const T = {
     consentTitle: 'A kép a Google-hoz kerül', consent: 'Ez az átalakítás a Google Gemini szolgáltatásával készül: az arc környéke feltöltődik a Google-hoz, a saját kulcsoddal. Csak olyan fotót küldj, amin a szereplők ebbe beleegyeztek.', send: 'Küldés', remember: 'Ebben a munkamenetben ne kérdezze újra',
     errs: { nokey: 'Előbb add meg a Gemini API-kulcsot.', badkey: 'A Gemini API-kulcs érvénytelen.', quota: 'Elfogyott a keret, vagy nincs bekapcsolva a számlázás a kulcs projektjében.', nomodel: 'Ezzel a kulccsal nem érhető el képszerkesztő Gemini-modell.' } as Record<string, string>,
     aiDone: 'Kész: új réteg', aiWorking: 'Gemini dolgozik…' },
-  en: { title: 'Face', finding: 'Looking for faces…', none: 'No face found in this picture.', face: 'Face', apply: 'Apply', cancel: 'Cancel', perfect: '✨ Perfect', reset: 'Reset', working: 'Working…',
+  en: { title: 'Face', finding: 'Looking for faces…', none: 'No face found in this picture.', face: 'Face', apply: 'Apply', cancel: 'Cancel', before: 'Before', perfect: '✨ Perfect', reset: 'Reset', working: 'Working…',
     tabs: { retouch: 'Retouch', makeup: 'Makeup', shape: 'Reshape', eyes: 'Eyes, teeth', hair: 'Hair', light: 'Light', extras: 'Extras', ai: 'AI looks' },
     smooth: 'Smooth skin', blemish: 'Blemishes', underEye: 'Under-eye circles', contour: 'Contour & highlight', teeth: 'Whiten teeth', eyeBright: 'Brighten eyes', eyeColor: 'Eye colour', eyeAmt: 'Eye colour amount', off: 'Off',
     lips: 'Lipstick', gloss: 'Lip gloss', blush: 'Blush', shadow: 'Eyeshadow', liner: 'Eyeliner', brows: 'Brows',
@@ -42,12 +42,30 @@ const T = {
 let consentSession = false;
 const COLORS = { lips: ['#b3243f', '#d6456b', '#8a1c3a', '#e07a6a', '#5a1a2a', '#c0506a'], blush: ['#e8657a', '#f08a7a', '#d86a9a', '#c87060'], shadow: ['#7a4a8a', '#5a3a2a', '#3a5a8a', '#b08050', '#2a2a2a'], eye: ['#3a7bd5', '#4caf50', '#8d5524', '#7e57c2', '#9e9e9e', '#00bcd4'], hair: ['#8a3b1e', '#d4a35a', '#2b1b14', '#c0392b', '#7b4bb5', '#e8e2d0', '#3a6bd8', '#e86aa0'] };
 
-export function FacePanel({ doc, onClose, onToast, onBusy, onLayer }: { doc: PaintDoc; onClose: () => void; onToast: (s: string) => void; onBusy: (s: string | null) => void; onLayer: (id: string) => void }) {
+export interface PanelHistory { undo: () => void; redo: () => void }
+export function FacePanel({ doc, onClose, onToast, onBusy, onLayer, onFocus, history }: { doc: PaintDoc; onClose: () => void; onToast: (s: string) => void; onBusy: (s: string | null) => void; onLayer: (id: string) => void; onFocus: (r: Rect, panelHeight: number) => void; history: { current: PanelHistory | null } }) {
   const lang = useLang((s) => s.lang), S = T[lang === 'en' ? 'en' : 'hu'];
   const [faces, setFaces] = useState<Face[] | null>(null);
   const [fi, setFi] = useState(0);
   const [tab, setTab] = useState<Tab>('retouch');
   const [p, setP] = useState<FaceParams>(FACE_DEFAULTS);
+  const [before, setBefore] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  // undo / redo of slider changes while the panel is open (the top-bar buttons drive it)
+  const past = useRef<FaceParams[]>([]), future = useRef<FaceParams[]>([]), lastPush = useRef(0), cur = useRef(p); cur.current = p;
+  const change = (next: FaceParams | ((x: FaceParams) => FaceParams)) => {
+    const now = performance.now();
+    if (now - lastPush.current > 500) { past.current.push(cur.current); if (past.current.length > 100) past.current.shift(); future.current = []; }
+    lastPush.current = now;
+    setP(next);
+  };
+  useEffect(() => {
+    history.current = {
+      undo: () => { const x = past.current.pop(); if (!x) return; future.current.push(cur.current); lastPush.current = 0; setP(x); },
+      redo: () => { const x = future.current.pop(); if (!x) return; past.current.push(cur.current); lastPush.current = 0; setP(x); }
+    };
+    return () => { history.current = null; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [hairMask, setHairMask] = useState<{ m: Float32Array; w: number; h: number } | null>(null);
   const [key, setKey] = useState(geminiKey());
   const [custom, setCustom] = useState('');
@@ -82,10 +100,12 @@ export function FacePanel({ doc, onClose, onToast, onBusy, onLayer }: { doc: Pai
     if (!id) return;
     const rect = faceCrop(face.box, doc.W, doc.H), base = newCanvas(rect.w, rect.h);
     ctxOf(base).drawImage(doc.flatten(true), rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
-    const k = Math.min(1, 560 / Math.max(rect.w, rect.h)), sw = Math.round(rect.w * k), sh = Math.round(rect.h * k);
+    const k = Math.min(1, 900 / Math.max(rect.w, rect.h)), sw = Math.round(rect.w * k), sh = Math.round(rect.h * k);
     const sm = newCanvas(sw, sh); ctxOf(sm).drawImage(base, 0, 0, sw, sh);
     sess.current = { layer: id, rect, base, small: ctxOf(sm).getImageData(0, 0, sw, sh), k };
     setHairMask(null);
+    const fr = faceCrop(face.box, doc.W, doc.H, 1.5);
+    requestAnimationFrame(() => onFocus(fr, panel.current?.offsetHeight ?? 300));
     return () => { doc.overrides.delete(id); if (!applied.current.has(id) && doc.layer(id)) doc.remove(id); doc.invalidate(); sess.current = null; };
   }, [face]); // eslint-disable-line react-hooks/exhaustive-deps
   const ptsIn = (k: number, r: Rect) => face!.pts.map((v, i) => (v - (i % 2 ? r.y : r.x)) * k);
@@ -93,6 +113,7 @@ export function FacePanel({ doc, onClose, onToast, onBusy, onLayer }: { doc: Pai
   useEffect(() => {
     const s = sess.current; if (!s || !face) return;
     const id = requestAnimationFrame(() => {
+      if (before || isDefault(p)) { doc.overrides.set(s.layer, newCanvas(1, 1)); doc.invalidate(s.rect); return; }
       const hm = hairMask ? resample(hairMask, s.small.width, s.small.height) : null;
       const out = renderFace(s.small, ptsIn(s.k, s.rect), p, hm);
       const ov = newCanvas(doc.W, doc.H), t = newCanvas(out.width, out.height); ctxOf(t).putImageData(out, 0, 0);
@@ -100,7 +121,7 @@ export function FacePanel({ doc, onClose, onToast, onBusy, onLayer }: { doc: Pai
       doc.overrides.set(s.layer, ov); doc.invalidate(s.rect);
     });
     return () => cancelAnimationFrame(id);
-  }, [p, hairMask, face]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p, hairMask, face, before]); // eslint-disable-line react-hooks/exhaustive-deps
   // hair mask on first use of hair colour
   useEffect(() => {
     if (!p.hairAmt || hairMask || !sess.current) return;
@@ -164,24 +185,24 @@ export function FacePanel({ doc, onClose, onToast, onBusy, onLayer }: { doc: Pai
   };
   const want = (look: AiLook | string) => { if (consentSession) void runAi(look); else setAsk({ look }); };
 
-  const set = (q: Partial<FaceParams>) => setP((x) => ({ ...x, ...q }));
-  const sl = (k: keyof FaceParams, label: string, min = 0, max = 100) => <HSlider key={k} label={label} value={p[k] as number} min={min} max={max} onChange={(v) => set({ [k]: v } as Partial<FaceParams>)} />;
+  const set = (q: Partial<FaceParams>) => change((x) => ({ ...x, ...q }));
+  const sl = (k: keyof FaceParams, label: string, min = 0, max = 100) => <HSlider key={k} label={label} value={p[k] as number} min={min} max={max} reset={FACE_DEFAULTS[k] as number} onChange={(v) => set({ [k]: v } as Partial<FaceParams>)} />;
   const sw = (list: string[], cur: string | null, pick: (c: string) => void) => <div className="pt-swatches" style={{ gridTemplateColumns: 'repeat(8, 1fr)', padding: '2px 0 6px' }}>{list.map((c) => <button key={c} style={{ background: c, boxShadow: cur === c ? '0 0 0 2px #fff' : undefined }} aria-label={c} onClick={() => pick(c)} />)}<input type="color" value={cur ?? '#888888'} onChange={(e) => pick(e.target.value)} aria-label="+" /></div>;
   const groups = [...new Set(AI_LOOKS.map((l) => l.group))];
   return (
-    <div className="pt-filter fc-panel" data-ui>
-      <div className="pt-pop-head">
-        <h2>{S.title}</h2>
+    <div className="pt-filter fc-panel" data-ui ref={panel}>
+      <div className="fc-head">
+        <button className="fc-ico" aria-label={S.cancel} onClick={onClose}>✕</button>
+        <b>{S.title}</b>
         {faces && faces.length > 1 && faces.map((_, i) => <button key={i} className="pt-chip" aria-pressed={fi === i} onClick={() => setFi(i)}>{i + 1}</button>)}
         <span style={{ flex: 1 }} />
-        <button className="pt-chip" onClick={onClose}>{S.cancel}</button>
-        <button className="pt-chip primary" disabled={!face} onClick={() => void apply()}>{S.apply}</button>
+        {face && <button className="pt-chip fc-before" aria-pressed={before} onPointerDown={() => setBefore(true)} onPointerUp={() => setBefore(false)} onPointerLeave={() => setBefore(false)} onPointerCancel={() => setBefore(false)} onContextMenu={(e) => e.preventDefault()}>{S.before}</button>}
+        <button className="fc-ico ok" aria-label={S.apply} disabled={!face} onClick={() => void apply()}>✓</button>
       </div>
       {face && <>
-        <div className="mo-tabs">{(Object.keys(S.tabs) as Tab[]).map((x) => <button key={x} aria-pressed={tab === x} onClick={() => setTab(x)}>{S.tabs[x]}</button>)}</div>
         <div className="pt-filter-body">
           {tab === 'retouch' && <>
-            <div className="pt-opt-row"><button className="pt-chip primary" onClick={() => set(PERFECT)}>{S.perfect}</button><button className="pt-chip" onClick={() => setP(FACE_DEFAULTS)}>{S.reset}</button></div>
+            <div className="pt-opt-row"><button className="pt-chip primary" onClick={() => change({ ...FACE_DEFAULTS, ...PERFECT, glasses: p.glasses, glassesColor: p.glassesColor, glassesTint: p.glassesTint })}>{S.perfect}</button><button className="pt-chip" onClick={() => change(FACE_DEFAULTS)}>{S.reset}</button></div>
             {sl('smooth', S.smooth)}{sl('blemish', S.blemish)}{sl('underEye', S.underEye)}{sl('contour', S.contour)}
           </>}
           {tab === 'makeup' && <>
@@ -221,6 +242,7 @@ export function FacePanel({ doc, onClose, onToast, onBusy, onLayer }: { doc: Pai
             </>}
           </>}
         </div>
+        <div className="mo-tabs fc-tabs">{(Object.keys(S.tabs) as Tab[]).map((x) => <button key={x} aria-pressed={tab === x} onClick={() => setTab(x)}>{S.tabs[x]}</button>)}</div>
       </>}
       {ask && <div className="fc-consent" role="dialog" aria-label={S.consentTitle}>
         <b>{S.consentTitle}</b><p>{S.consent}</p>
@@ -242,6 +264,11 @@ function KeyEntry({ S, onSaved, onToast }: { S: (typeof T)['hu']; onSaved: (k: s
   );
 }
 
+const isDefault = (p: FaceParams) => (Object.keys(FACE_DEFAULTS) as (keyof FaceParams)[]).every((k) => {
+  const d = FACE_DEFAULTS[k];
+  // colours only matter when their amount is on
+  return (typeof d === 'string' && k !== 'light' && k !== 'glasses') || p[k] === d || (k === 'eyeAmt' && !p.eyeColor) || (k === 'lightAmt' && p.light === 'none') || (k === 'glassesColor' || k === 'glassesTint') && p.glasses === 'none';
+});
 function resample(h: { m: Float32Array; w: number; h: number }, W: number, H: number): Float32Array {
   const out = new Float32Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = h.m[Math.min(h.h - 1, Math.floor((y * h.h) / H)) * h.w + Math.min(h.w - 1, Math.floor((x * h.w) / W))];

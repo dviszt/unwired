@@ -21,9 +21,10 @@ export function VBar({ value, min, max, onChange, onEnd, label, height = 150, fo
 }
 
 /** Horizontal slider with label and value. */
-export function HSlider({ label, value, min, max, step = 1, onChange, onEnd, format, track }: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; onEnd?: () => void; format?: (v: number) => string; track?: string }) {
+export function HSlider({ label, value, min, max, step = 1, onChange, onEnd, format, track, reset }: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; onEnd?: () => void; format?: (v: number) => string; track?: string; reset?: number }) {
+  // double-tap resets to the default, as in Lightroom
   return (
-    <label className="pt-hs" data-ui>
+    <label className="pt-hs" data-ui onDoubleClick={reset === undefined ? undefined : (e) => { e.preventDefault(); onChange(reset); onEnd?.(); }}>
       <span className="pt-hs-row"><span>{label}</span><span className="pt-hs-val">{format ? format(value) : step < 1 ? value.toFixed(2) : Math.round(value)}</span></span>
       <input type="range" min={min} max={max} step={step} value={value} style={track ? { background: track } : undefined} className={track ? 'tracked' : undefined}
         onChange={(e) => onChange(Number(e.target.value))} onPointerUp={() => onEnd?.()} onKeyUp={() => onEnd?.()} onTouchEnd={() => onEnd?.()} />
