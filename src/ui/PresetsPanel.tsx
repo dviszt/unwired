@@ -69,6 +69,8 @@ interface Props {
   current: LookState;
   lut?: { name: string; amount: number };
   userVersion: number;
+  /** Bumped by the editor after ✓ or ✕: forget the picked preset and start again from the current look. */
+  session: number;
   onApply: (look: LookState, label: string, gestureKey?: string) => void;
   onEnd: () => void;
   onImportLut: (file: File) => void;
@@ -78,7 +80,7 @@ interface Props {
   toast: (msg: string) => void;
 }
 
-export function PresetsPanel({ renderer, current, lut, userVersion, onApply, onEnd, onImportLut, onLutAmount, onRemoveLut, onCreatePreset, toast }: Props) {
+export function PresetsPanel({ renderer, current, lut, userVersion, session, onApply, onEnd, onImportLut, onLutAmount, onRemoveLut, onCreatePreset, toast }: Props) {
   const t = useT();
   const [tab, setTab] = useState<Tab>('recommended');
   const [filter, setFilter] = useState<Filter>('all');
@@ -90,6 +92,11 @@ export function PresetsPanel({ renderer, current, lut, userVersion, onApply, onE
   const [amount, setAmount] = useState(100);
   const [active, setActive] = useState(false);
   const base = useRef<LookState>(current);
+  const firstSession = useRef(true);
+  useEffect(() => {
+    if (firstSession.current) { firstSession.current = false; return; }
+    base.current = current; setSelected(null); setAmount(100);
+  }, [session]); // eslint-disable-line react-hooks/exhaustive-deps
   const xmpInput = useRef<HTMLInputElement>(null);
   const lutInput = useRef<HTMLInputElement>(null);
   const queue = useRef<string[]>([]);

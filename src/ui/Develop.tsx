@@ -1,7 +1,7 @@
 // Photo editor, laid out like mobile Lightroom: the photo fills the screen under a light overlay header, one tool panel
 // at a time above an icon category bar and a mode bar. Curve, Colour mix and Colour grading open as their own panels
 // with a Done button. While a slider is dragged everything else fades away.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../commands/store';
 import { useT, formatSigned, type MessageKey } from '../i18n';
 import { basicParamsOf, basicDataOf, BASIC_DEFAULTS, uid, type BasicParams, type Asset, type EffectData } from '../doc/model';
@@ -103,9 +103,14 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   })();
   const geoStart = useRef<Geometry | null>(null);
   const geoNow = useRef<Geometry>(geo); geoNow.current = geo; // latest geometry, for async results
+  const [presetSession, setPresetSession] = useState(0);
+  const presetEntry = useRef<LookState | null>(null); // look before the first preset of this round, for ✕
   const [cropTab, setCropTab] = useState<'aspect' | 'geometry'>('aspect');
   const [cropMore, setCropMore] = useState(false);
   const [cropLayout, setCropLayout] = useState<CanvasLayout | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const panelKey = `${mode}-${cat}-${sub ?? ''}-${mode === 'crop' ? cropTab : ''}`;
+  useLayoutEffect(() => { if (panelRef.current) panelRef.current.scrollTop = 0; }, [panelKey]);
   const cropEntry = useRef<Geometry>(IDENTITY_GEO); // geometry when crop mode was opened, for ✕
   const setGeo = (g: Geometry, label: string, gestureKey?: string) => setLook({}, { geo: isIdentityGeo(g) ? undefined : g }, label, gestureKey);
   const budget = budgetFor(caps?.tier ?? 'mid');
@@ -189,9 +194,17 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     if (geo.aspect === 'free') setGeo({ ...geo, aspect: 'custom', ratio: (geo.crop.w * Wo) / (geo.crop.h * Ho) }, 'geo.lock');
     else setGeo({ ...geo, aspect: 'free', ratio: undefined }, 'geo.lock');
   };
+  /** ✕ discards the changes made since crop opened and stays in crop; ✓ keeps them and returns to Adjust. */
+  /** Presets ✕ goes back to the look from before the first preset was tapped; ✓ keeps the new look. Both stay in Presets. */
+  const endPresets = (keep: boolean) => {
+    const e = presetEntry.current;
+    if (!keep && e) setLook({ ...e.params }, { curve: e.curve }, 'preset.cancel');
+    presetEntry.current = null; setPresetSession((n) => n + 1);
+  };
   const leaveCrop = (keep: boolean) => {
-    if (!keep) { const g = cropEntry.current; if (JSON.stringify(g) !== JSON.stringify(geo)) setGeo(g, 'geo.cancel'); }
-    setActive(null); setCropMore(false); setCropLayout(null); setMode('adjust');
+    setActive(null); setCropMore(false);
+    if (!keep) { const g = cropEntry.current; if (JSON.stringify(g) !== JSON.stringify(geo)) setGeo(g, 'geo.cancel'); return; }
+    setCropLayout(null); setMode('adjust');
   };
   const aspectLabel = geo.aspect === 'free' || geo.aspect === 'orig' || geo.aspect === 'custom' ? t(`crop.aspect.${geo.aspect}` as MessageKey) : geo.aspect;
 
@@ -353,8 +366,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     </>;
   } else if (mode === 'presets') {
     panelH = 320;
-    body = <PresetsPanel renderer={rendererReady} current={look} userVersion={userPresetsVersion} lut={data.lut ? { name: data.lut.name, amount: data.lut.amount } : undefined}
-      onApply={(l, label, gk) => setLook(l.params, { curve: l.curve }, label, gk)} onEnd={endGesture}
+    body = <PresetsPanel renderer={rendererReady} current={look} userVersion={userPresetsVersion} session={presetSession} lut={data.lut ? { name: data.lut.name, amount: data.lut.amount } : undefined}
+      onApply={(l, label, gk) => { if (!presetEntry.current) presetEntry.current = look; setLook(l.params, { curve: l.curve }, label, gk); }} onEnd={endGesture}
       onImportLut={(f) => void importLut(f)} onLutAmount={(v) => data.lut && setLook({}, { lut: { ...data.lut, amount: v } }, 'lut.amount', 'lut.amount')}
       onRemoveLut={() => setLook({}, { lut: undefined }, 'lut.remove')} onCreatePreset={() => void createPreset()} toast={showToast} />;
   } else if (sub === 'curve') {
@@ -427,7 +440,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const inSub = mode === 'adjust' && sub !== null;
   const cropView = mode === 'crop' && !loading ? (
     <CropView geo={geo} W={srcW} H={srcH} top={64} bottom={panelH} grid={active === 'angle' || active === 'dial' ? 'fine' : 'thirds'} locked={geo.aspect !== 'free'}
-      labels={{ frame: t('develop.mode.crop'), dial: t('crop.straighten'), auto: t('crop.auto'), lock: t('crop.lock'), unlock: t('crop.unlock'), rotate: t('crop.rotate'), more: t('menu.title') }}
+      labels={{ frame: t('develop.mode.crop'), dial: t('crop.straighten'), auto: t('crop.auto'), lock: t('crop.lock'), unlock: t('crop.unlock'), rotate: t('crop.rotate'), more: t('menu.title'), level: t('crop.level') }}
+      instant={active === 'angle'}
       onChange={(g, k) => setGeo(g, k, k)} onEnd={endGesture} onLayout={setCropLayout} onDial={(on) => setActive(on ? 'dial' : null)}
       onAuto={() => void autoStraighten()} onLock={toggleLock} onRotate={() => setGeo(fitCrop(srcW, srcH, rotate90(geo)), 'geo.rotate')} onMore={() => setCropMore((v) => !v)} />
   ) : null;
@@ -443,7 +457,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   return (
     <div className="app" style={{ display: 'block', padding: 0, background: '#000' }}>
       <div style={{ position: 'absolute', left: 0, right: 0, top: hideAll ? 0 : top, bottom: hideAll ? 0 : barsSpace, zIndex: 1 }}>
-        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll ? 0 : panelH} layout={mode === 'crop' ? cropLayout ?? { x: 0, y: 0, w: 0, h: 0, animate: false } : null}>
+        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'}>
           {cropView}
           <div style={{ position: 'absolute', left: 0, right: 0, top: 64, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
             {(holdOriginal || view.compare) && !active && <span className="chip" style={{ background: 'rgba(16,17,20,.86)', color: 'var(--bone)' }}>{t('develop.holdForOriginal')}</span>}
@@ -475,8 +489,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         </>}
       </header>
 
-      <div key={`${mode}-${cat}-${sub ?? ''}`} className={'ed-panel' + (active ? ' focus' : '')} style={{ bottom: barsSpace, height: panelH, zIndex: 2, transition: 'opacity .18s', opacity: hideAll ? 0 : 1, pointerEvents: hideAll ? 'none' : undefined }}>
-        {body}
+      <div ref={panelRef} className={'ed-panel' + (active ? ' focus' : '')} style={{ bottom: barsSpace, height: panelH, zIndex: 2, opacity: hideAll ? 0 : 1, pointerEvents: hideAll ? 'none' : undefined }}>
+        <div key={panelKey} className="ed-panel-body">{body}</div>
       </div>
 
       {showBars && (
@@ -492,11 +506,11 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
               ))}
             </div>
           )}
-          {mode === 'crop' ? (
+          {mode === 'crop' || (mode === 'presets' && presetEntry.current) ? (
             <div className="ed-modes" style={{ alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px 8px' }}>
-              <button className="icon-btn" aria-label={t('crop.cancel')} onClick={() => leaveCrop(false)} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
-              <span style={{ fontSize: 16, fontWeight: 500 }}>{t('develop.mode.crop')}</span>
-              <button className="icon-btn" aria-label={t('crop.accept')} onClick={() => leaveCrop(true)} style={{ color: 'var(--volt)' }}><IconCheck /></button>
+              <button className="icon-btn" aria-label={t(mode === 'crop' ? 'crop.cancel' : 'presets.cancel')} onClick={() => (mode === 'crop' ? leaveCrop(false) : endPresets(false))} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
+              <span style={{ fontSize: 16, fontWeight: 500 }}>{t(mode === 'crop' ? 'develop.mode.crop' : 'develop.mode.presets')}</span>
+              <button className="icon-btn" aria-label={t(mode === 'crop' ? 'crop.accept' : 'presets.accept')} onClick={() => (mode === 'crop' ? leaveCrop(true) : endPresets(true))} style={{ color: 'var(--volt)' }}><IconCheck /></button>
             </div>
           ) : (
           <nav className="ed-modes" aria-label={t('workspace.develop')}>

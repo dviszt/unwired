@@ -15,10 +15,12 @@ interface Props {
   /** Crop view: the canvas is placed at this rectangle (px, relative to the preview) and gestures are left to the children. */
   layout?: { x: number; y: number; w: number; h: number; animate: boolean } | null;
   overlay?: (state: { zoom: number; pinching: boolean }) => ReactNode;
+  /** Changing this briefly fades the photo, to hide the switch to differently framed content (e.g. entering crop). */
+  contentKey?: string;
   children?: ReactNode;
 }
 
-export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, locked = false, layout = null, overlay, children }: Props) {
+export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, locked = false, layout = null, overlay, contentKey, children }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ z: 1, x: 0, y: 0 });
@@ -55,6 +57,15 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   const fitH = fitW / (aspect || 1);
   const lift = locked ? bottomInset / 2 : Math.max(0, Math.min(bottomInset, box.h - fitH)) / 2;
   useEffect(() => { setView({ z: 1, x: 0, y: 0 }); }, [locked, !!layout]);
+  // glide between the fitted view and the crop view; dip the photo while its framing changes
+  const [morph, setMorph] = useState(false);
+  const [dim, setDim] = useState(false);
+  const firstKey = useRef(true);
+  useEffect(() => { setMorph(true); const t = setTimeout(() => setMorph(false), 360); return () => clearTimeout(t); }, [!!layout]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (firstKey.current) { firstKey.current = false; return; }
+    setDim(true); const t = setTimeout(() => setDim(false), 140); return () => clearTimeout(t);
+  }, [contentKey]);
   const clampView = (z: number, x: number, y: number) => {
     // crop mode: the visible area ends at the panel, and a margin lets the frame's edge handles come fully into view
     const visH = locked ? box.h - bottomInset : box.h, m = locked && z > 1 ? PAD : 0;
@@ -134,8 +145,19 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   return (
     <div ref={wrap} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()}
       style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden', touchAction: 'none', WebkitTouchCallout: 'none' } as React.CSSProperties}>
-      <div ref={canvasHost} style={layout ? { position: 'absolute', left: layout.x, top: layout.y, width: layout.w, height: layout.h, transition: layout.animate ? 'left .28s, top .28s, width .28s, height .28s' : 'none' } : { position: 'absolute', left: '50%', top: '50%', width: fitW, height: fitH,
-        transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y - (view.z > 1 ? 0 : lift)}px)) scale(${view.z})`, transition: pinching ? 'none' : 'transform .18s', transformOrigin: 'center', imageRendering: view.z > 2 ? 'pixelated' : 'auto' }}>
+      <div ref={canvasHost} style={{
+        position: 'absolute',
+        // one positioning system for both views, so switching between them (and panel height changes) can glide
+        left: layout ? layout.x : (box.w - fitW) / 2, top: layout ? layout.y : (box.h - fitH) / 2 - (view.z > 1 ? 0 : lift),
+        width: layout ? layout.w : fitW, height: layout ? layout.h : fitH,
+        transform: layout ? 'none' : `translate(${view.x}px, ${view.y}px) scale(${view.z})`, transformOrigin: 'center',
+        opacity: dim ? 0 : 1,
+        transition: [
+          (layout ? layout.animate || morph : !pinching) ? 'left .32s cubic-bezier(.2,.8,.2,1), top .32s cubic-bezier(.2,.8,.2,1), width .32s cubic-bezier(.2,.8,.2,1), height .32s cubic-bezier(.2,.8,.2,1)' : '',
+          !layout && !pinching ? 'transform .22s cubic-bezier(.2,.8,.2,1)' : '',
+          dim ? '' : 'opacity .26s ease-out'
+        ].filter(Boolean).join(', ') || 'none',
+        imageRendering: view.z > 2 ? 'pixelated' : 'auto' }}>
         {overlay && <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>{overlay({ zoom: view.z, pinching })}</div>}
       </div>
       {children}

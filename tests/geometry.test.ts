@@ -57,3 +57,20 @@ describe('geometry', () => {
     expect(g.aspect).toBe('5:4');
   });
 });
+import { maximizeCrop, sanitizeGeo } from '../src/engine/geometry';
+describe('levelling', () => {
+  it('maximize stays inside 0…1 and survives sanitising', () => {
+    let g = cropForAspect(W, H, { ...IDENTITY_GEO, angle: -3.8 }, '1:1');
+    g = fitCrop(W, H, { ...g, angle: -7.8 });
+    const r = maximizeCrop(W, H, { ...g, angle: 0 });
+    expect(r.crop.y).toBeGreaterThanOrEqual(0);
+    expect(r.crop.y + r.crop.h).toBeLessThanOrEqual(1);
+    const s = sanitizeGeo(r);
+    expect(s.aspect).toBe('1:1');
+    expect((s.crop.w * W) / (s.crop.h * H)).toBeCloseTo(1, 3);
+  });
+  it('a cap limits how far levelling grows the crop', () => {
+    const g = { ...IDENTITY_GEO, crop: { x: 0.4, y: 0.4, w: 0.2, h: 0.2 } };
+    expect(maximizeCrop(W, H, g, 1.5).crop.w).toBeCloseTo(0.3, 6);
+  });
+});

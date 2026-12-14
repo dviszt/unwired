@@ -73,11 +73,30 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/c-08-adjust.png')
     # ✕ restores what was there when crop opened
     page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.5)
-    page.click('.chip-btn:has-text("16:9")'); time.sleep(0.3); page.click('[aria-label="Vágás elvetése"]'); time.sleep(0.6)
+    page.click('.chip-btn:has-text("16:9")'); time.sleep(0.5); page.click('[aria-label="Vágás elvetése"]'); time.sleep(0.6)
+    res['after_cancel'] = {'label': page.inner_text('header .chip-btn'), 'still_crop': page.locator('[data-crop=frame]').count() == 1}
+    page.screenshot(path=f'{OUT}/c-08b-cancel.png')
+    # straighten then level again: double tap on the dial, and the 0° button
+    d = page.locator('[data-crop=dial]').bounding_box()
+    drag(d['x'] + d['width'] / 2, d['y'] + 8, d['x'] + d['width'] / 2 + 40, d['y'] + 8); time.sleep(0.6)
+    a1 = page.get_attribute('[data-crop=dial]', 'aria-valuenow')
+    page.click('[aria-label="Forgatás nullázása (0°)"]'); time.sleep(0.6)
+    a2 = page.get_attribute('[data-crop=dial]', 'aria-valuenow')
+    res['label_after_level'] = page.inner_text('header .chip-btn')
+    page.screenshot(path=f'{OUT}/c-08c-level.png')
+    d = page.locator('[data-crop=dial]').bounding_box()
+    drag(d['x'] + d['width'] / 2, d['y'] + 8, d['x'] + d['width'] / 2 + 40, d['y'] + 8); time.sleep(0.6)
+    touch('touchStart', [(d['x'] + d['width'] / 2, d['y'] + 8)]); touch('touchEnd', []); time.sleep(0.08)
+    touch('touchStart', [(d['x'] + d['width'] / 2, d['y'] + 8)]); touch('touchEnd', []); time.sleep(0.6)
+    res['level'] = [a1, a2, page.get_attribute('[data-crop=dial]', 'aria-valuenow')]
+
+    page.click('[aria-label="Vágás elfogadása"]'); time.sleep(0.6)
     im = export(page, 'c-after-cancel'); res['after_cancel_export'] = im.size
     # reset, rotate (button on the photo) → red top-right; flip from ⋯ → red top-left
     page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.5)
-    page.click('.tab-line:has-text("Geometria")'); page.click('[aria-label="Vágás visszaállítása"]'); page.click('[aria-label="Forgatás 90°-kal"]'); time.sleep(0.6)
+    page.click('.tab-line:has-text("Geometria")'); time.sleep(0.4)
+    if page.is_enabled('[aria-label="Vágás visszaállítása"]'): page.click('[aria-label="Vágás visszaállítása"]')
+    page.click('[aria-label="Forgatás 90°-kal"]'); time.sleep(0.6)
     page.screenshot(path=f'{OUT}/c-09-rot.png')
     page.click('[aria-label="Vágás elfogadása"]'); time.sleep(0.5)
     im = export(page, 'c-rot'); res['rot_export'] = [im.size, color(im, 0.93, 0.07), color(im, 0.07, 0.93)]

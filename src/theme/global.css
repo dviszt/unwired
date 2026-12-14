@@ -159,3 +159,24 @@ button { cursor: pointer; }
 .menu-item:disabled { color: #5A5F68; }
 .menu-item .check { margin-left: auto; color: var(--volt); }
 .menu-sep { height: 1px; background: #2A2D33; }
+
+/* ---- motion ---- */
+:root { --ease-out: cubic-bezier(.2, .8, .2, 1); }
+@keyframes ui-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes ui-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ui-pop { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes ui-sheet { from { transform: translateY(100%); } to { transform: none; } }
+.ed-panel { transition: height .28s var(--ease-out), opacity .18s, background .18s; }
+.ed-panel-body { display: flex; flex-direction: column; gap: 2px; animation: ui-rise .24s var(--ease-out); }
+.ed-bars > * { animation: ui-fade .22s ease-out; }
+.ed-cat, .ed-mode, .ed-tool, .chip-btn, .tab-line, .sub-tab, .icon-btn, .menu-item, .btn, .opt, .ring, .pthumb .img { transition: background-color .18s, color .18s, border-color .18s, box-shadow .18s, opacity .18s, transform .12s; }
+.ed-cat:active, .ed-mode:active, .ed-tool:active, .chip-btn:active, .icon-btn:active, .btn:active, .pthumb:active .img, .ring:active { transform: scale(.94); }
+.tab-line::after { transition: transform .22s var(--ease-out); }
+.tab-line[aria-selected="true"]::after { animation: ui-fade .2s ease-out; }
+.ed-cat .dot { animation: ui-pop .2s var(--ease-out); }
+.menu { animation: ui-pop .16s var(--ease-out); transform-origin: top right; }
+.scrim { animation: ui-fade .2s ease-out; }
+.sheet { animation: ui-sheet .3s var(--ease-out); }
+.toast { animation: ui-rise .22s var(--ease-out); }
+.pthumb .img img { animation: ui-fade .3s ease-out; }
+.slider-val { transition: color .18s, box-shadow .18s; }

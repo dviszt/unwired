@@ -264,5 +264,8 @@
   "crop.aspect.custom": "Egyéni",
   "crop.lock": "Arány zárolása",
   "crop.unlock": "Arány feloldása",
-  "crop.rotateLeft": "Forgatás balra"
+  "crop.rotateLeft": "Forgatás balra",
+  "crop.level": "Forgatás nullázása (0°)",
+  "presets.cancel": "Preset elvetése",
+  "presets.accept": "Preset megtartása"
 }

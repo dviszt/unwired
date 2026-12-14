@@ -75,7 +75,7 @@ export function fitCrop(W: number, H: number, g: Geometry): Geometry {
   if (!cropValid(W, H, g, at(1e-3, cx, cy))) { cx = 0.5; cy = 0.5; }
   let lo = 0, hi = 1;
   for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (cropValid(W, H, g, at(mid, cx, cy))) lo = mid; else hi = mid; }
-  return { ...g, crop: at(lo, cx, cy) };
+  return { ...g, crop: clampRect(at(lo, cx, cy)) };
 }
 
 /** Width ÷ height in pixels for an aspect choice (null = free). */
@@ -95,7 +95,7 @@ export function cropForAspect(W: number, H: number, g: Geometry, aspect: Aspect)
   const { w: Wo, h: Ho } = orientedSize(W, H, g.orient);
   let w = 1, h = (Wo / r) / Ho;
   if (h > 1) { w = 1 / h; h = 1; }
-  return fitCrop(W, H, { ...next, crop: { x: (1 - w) / 2, y: (1 - h) / 2, w, h } });
+  return fitCrop(W, H, { ...next, crop: clampRect({ x: (1 - w) / 2, y: (1 - h) / 2, w, h }) });
 }
 
 const mul = (m: Orient, o: Orient): Orient => [m[0] * o[0] + m[1] * o[2], m[0] * o[1] + m[1] * o[3], m[2] * o[0] + m[3] * o[2], m[2] * o[1] + m[3] * o[3]];
@@ -132,10 +132,11 @@ export function sanitizeGeo(g: unknown): Geometry {
   const o = v.orient, c = v.crop;
   const okO = Array.isArray(o) && o.length === 4 && o.every((x) => x === -1 || x === 0 || x === 1) && Math.abs(o[0] * o[3] - o[1] * o[2]) === 1;
   const num = (x: unknown, lo: number, hi: number) => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
-  const okC = !!c && num(c.x, 0, 1) && num(c.y, 0, 1) && num(c.w, 0.001, 1) && num(c.h, 0.001, 1) && c.x + c.w <= 1 + EPS && c.y + c.h <= 1 + EPS;
+  const T = 1e-3; // tolerate rounding at the edges, then clamp
+  const okC = !!c && num(c.x, -T, 1) && num(c.y, -T, 1) && num(c.w, 0.0005, 1 + T) && num(c.h, 0.0005, 1 + T) && c.x + c.w <= 1 + T && c.y + c.h <= 1 + T;
   if (!okO || !okC || !num(v.angle, -45, 45)) return IDENTITY_GEO;
   const aspect: Aspect = v.aspect === 'custom' && num(v.ratio, 0.05, 20) ? 'custom' : ASPECTS.includes(v.aspect as Aspect) ? (v.aspect as Aspect) : 'free';
-  return { orient: [...o] as Orient, angle: v.angle!, crop: { ...c! }, aspect, ...(aspect === 'custom' ? { ratio: v.ratio } : {}) };
+  return { orient: [...o] as Orient, angle: v.angle!, crop: clampRect(c!), aspect, ...(aspect === 'custom' ? { ratio: v.ratio } : {}) };
 }
 
 export function invert(m: Affine): Affine {
@@ -147,4 +148,22 @@ export function invert(m: Affine): Affine {
 export function frameBounds(W: number, H: number, g: Geometry): Rect {
   const inv = invert(frameToSource(W, H, g));
   return sourceBounds(inv, 0, 0, W, H);
+}
+
+/** Grows the crop about its centre (keeping its shape) as far as the frame and the turned image allow. */
+export function maximizeCrop(W: number, H: number, g: Geometry, maxScale = Infinity): Geometry {
+  const c = g.crop, cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+  const at = (k: number): Rect => ({ x: cx - (c.w * k) / 2, y: cy - (c.h * k) / 2, w: c.w * k, h: c.h * k });
+  const ok = (k: number) => { const r = at(k); return r.x >= -EPS && r.y >= -EPS && r.x + r.w <= 1 + EPS && r.y + r.h <= 1 + EPS && cropValid(W, H, g, r); };
+  let lo = 1, hi = Math.min(maxScale, 1 / Math.max(c.w, c.h) + 1e-3);
+  if (hi <= 1) return g;
+  if (!ok(lo)) return fitCrop(W, H, g);
+  for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; }
+  return { ...g, crop: clampRect(at(lo)) };
+}
+
+/** Removes floating-point overshoot so a rectangle lies within 0…1. */
+export function clampRect(r: Rect): Rect {
+  const x = Math.min(1, Math.max(0, r.x)), y = Math.min(1, Math.max(0, r.y));
+  return { x, y, w: Math.max(0.001, Math.min(1 - x, r.w)), h: Math.max(0.001, Math.min(1 - y, r.h)) };
 }

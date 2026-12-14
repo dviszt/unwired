@@ -38,6 +38,7 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
   const drag = useRef<{ x: number; y: number; lastX: number; v: number; axis: 'x' | 'y' | null } | null>(null);
   const lastTap = useRef(0);
   const [editing, setEditing] = useState(false);
+  const [dragging, setDragging] = useState(false); // under the finger: no easing; otherwise (reset, presets, undo) glide
   const range = max - min;
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v / step) * step));
   const pct = (v: number) => ((v - min) / range) * 100;
@@ -51,7 +52,7 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
     onChange(nv);
   };
 
-  const finish = (moved: boolean) => { if (moved) { onEnd(); onActive?.(false); } drag.current = null; };
+  const finish = (moved: boolean) => { if (moved) { onEnd(); onActive?.(false); } drag.current = null; setDragging(false); };
 
   const onPointerDown = (e: React.PointerEvent) => {
     const now = performance.now();
@@ -69,7 +70,7 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       d.x = e.clientX; d.y = e.clientY; d.lastX = e.clientX;
       lastTap.current = 0;
-      onActive?.(true);
+      onActive?.(true); setDragging(true);
       return;
     }
     // Incremental: each movement adds to the running value, so switching to fine mode never makes the thumb jump.
@@ -97,11 +98,12 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
   const shown = min < 0 ? formatSigned(t.lang, value, digits) : new Intl.NumberFormat(t.lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
   const lo = Math.min(zeroPct, valPct), hi = Math.max(zeroPct, valPct);
   const changed = value !== defaultValue;
-  const gap = 14; // px of track left free around the round thumb
+  const gap = 14;
+  const glide = dragging ? 'none' : 'left .22s cubic-bezier(.2,.8,.2,1), width .22s cubic-bezier(.2,.8,.2,1), clip-path .22s cubic-bezier(.2,.8,.2,1), box-shadow .18s'; // px of track left free around the round thumb
   const trackBg = trackCss ?? (track === 'neutral' ? '#4A4E56' : TRACKS[track]);
   const seg = (side: 'l' | 'r') => (
     <div style={{ position: 'absolute', left: 0, right: 0, top: 17, height: 2, background: trackBg, opacity: track === 'neutral' && !trackCss ? 1 : 0.9,
-      clipPath: side === 'l' ? `inset(0 calc(${100 - valPct}% + ${gap}px) 0 0)` : `inset(0 0 0 calc(${valPct}% + ${gap}px))` }} />
+      clipPath: side === 'l' ? `inset(0 calc(${100 - valPct}% + ${gap}px) 0 0)` : `inset(0 0 0 calc(${valPct}% + ${gap}px))`, transition: glide }} />
   );
   return (
     <div className="slider" style={{ opacity: hidden ? 0 : 1, pointerEvents: hidden ? 'none' : undefined, transition: 'opacity .15s' }}>
@@ -120,8 +122,8 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
         style={{ position: 'relative', height: 36, touchAction: 'pan-y', cursor: 'ew-resize' }}>
         {seg('l')}{seg('r')}
         {track === 'neutral' && !trackCss && changed && <div style={{ position: 'absolute', left: `${lo}%`, width: `${hi - lo}%`, top: 17, height: 2, background: 'var(--bone)',
-          clipPath: valPct > zeroPct ? `inset(0 ${gap}px 0 0)` : `inset(0 0 0 ${gap}px)` }} />}
-        <div style={{ position: 'absolute', left: `${valPct}%`, top: 7, width: 22, height: 22, marginLeft: -11, borderRadius: '50%', boxShadow: `inset 0 0 0 2px ${changed ? 'var(--volt)' : 'var(--bone)'}` }} />
+          clipPath: valPct > zeroPct ? `inset(0 ${gap}px 0 0)` : `inset(0 0 0 ${gap}px)`, transition: glide }} />}
+        <div style={{ position: 'absolute', left: `${valPct}%`, top: 7, width: 22, height: 22, marginLeft: -11, borderRadius: '50%', boxShadow: `inset 0 0 0 2px ${changed ? 'var(--volt)' : 'var(--bone)'}`, transition: glide }} />
       </div>
     </div>
   );

@@ -264,5 +264,8 @@
   "crop.aspect.custom": "Custom",
   "crop.lock": "Lock aspect ratio",
   "crop.unlock": "Unlock aspect ratio",
-  "crop.rotateLeft": "Rotate left"
+  "crop.rotateLeft": "Rotate left",
+  "crop.level": "Reset rotation to 0°",
+  "presets.cancel": "Discard preset",
+  "presets.accept": "Keep preset"
 }

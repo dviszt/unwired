@@ -3,7 +3,7 @@
 // drag inside to move the photo, pinch to zoom it, turn the dial to straighten. The whole turned photo stays visible,
 // dimmed, around the frame. Reports where the preview canvas must sit via onLayout.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { aspectRatio, cropValid, fitCrop, frameBounds, orientedSize, type Geometry, type Rect } from '../engine/geometry';
+import { aspectRatio, cropValid, fitCrop, maximizeCrop, frameBounds, orientedSize, type Geometry, type Rect } from '../engine/geometry';
 import { IconLevel, IconRotate, IconMoreV } from './icons';
 
 type Zone = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
@@ -13,7 +13,8 @@ interface Props {
   geo: Geometry; W: number; H: number;
   top: number; bottom: number; // px kept free at the top (header) and bottom (panel) of the preview area
   grid: 'thirds' | 'fine';
-  labels: { frame: string; dial: string; auto: string; lock: string; unlock: string; rotate: string; more: string };
+  labels: { frame: string; dial: string; auto: string; lock: string; unlock: string; rotate: string; more: string; level: string };
+  instant?: boolean; // geometry is being changed by a slider: follow it without gliding
   locked: boolean;
   onChange: (g: Geometry, gestureKey: string) => void;
   onEnd: () => void;
@@ -23,7 +24,7 @@ interface Props {
 }
 const MIN = 0.03, SIDE = 20, DIAL_H = 44, BTN_H = 48;
 
-export function CropView({ geo, W, H, top, bottom, grid, labels, locked, onChange, onEnd, onLayout, onAuto, onLock, onRotate, onMore, onDial }: Props) {
+export function CropView({ geo, W, H, top, bottom, grid, labels, locked, instant = false, onChange, onEnd, onLayout, onAuto, onLock, onRotate, onMore, onDial }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [frozen, setFrozen] = useState<View | null>(null); // view held still while a handle is dragged
@@ -50,10 +51,17 @@ export function CropView({ geo, W, H, top, bottom, grid, labels, locked, onChang
   const view = frozen ?? settled(c);
   const fr = { x: view.ox + c.x * Wo * view.s, y: view.oy + c.y * Ho * view.s, w: c.w * Wo * view.s, h: c.h * Ho * view.s };
   const b = frameBounds(W, H, geo);
-  const layout: CanvasLayout = { x: view.ox + b.x * view.s, y: view.oy + b.y * view.s, w: b.w * view.s, h: b.h * view.s, animate };
-  const key = `${layout.x.toFixed(1)},${layout.y.toFixed(1)},${layout.w.toFixed(1)},${layout.h.toFixed(1)},${animate}`;
+  // decided during render, so the very frame that shows the change already has its transition
+  const geoKey = JSON.stringify(geo);
+  const prevKey = useRef(geoKey), animUntil = useRef(0);
+  if (prevKey.current !== geoKey) { if (!busy && !instant) animUntil.current = performance.now() + 360; prevKey.current = geoKey; }
+  const gliding = animate || performance.now() < animUntil.current;
+  useEffect(() => { if (performance.now() < animUntil.current) setAnimate(true); }, [geoKey]);
+  const layout: CanvasLayout = { x: view.ox + b.x * view.s, y: view.oy + b.y * view.s, w: b.w * view.s, h: b.h * view.s, animate: gliding };
+  const key = `${layout.x.toFixed(1)},${layout.y.toFixed(1)},${layout.w.toFixed(1)},${layout.h.toFixed(1)},${gliding}`;
   useEffect(() => { if (box.w) onLayout(layout); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!animate) return; const t = setTimeout(() => setAnimate(false), 320); return () => clearTimeout(t); }, [animate]);
+  useEffect(() => { if (!animate) return; const t = setTimeout(() => setAnimate(false), 360); return () => clearTimeout(t); }, [animate]);
+  // changes from buttons (aspect, rotate, reset, ✕, undo…) glide; changes under a finger follow it directly
 
   /** Moves as far from `from` towards `want` as keeps the crop on the photo. */
   const towards = (from: Rect, want: Rect, g: Geometry = geo): Rect => {
@@ -152,13 +160,27 @@ export function CropView({ geo, W, H, top, bottom, grid, labels, locked, onChang
 
   // ---- straighten dial ----
   const dial = useRef<{ x: number; angle: number; geo: Geometry } | null>(null);
+  const lastDialTap = useRef(0);
+  // crop size the last time the photo was level: levelling again gives back what straightening took, no more
+  const levelCrop = useRef(geo.angle === 0 ? geo.crop : null);
+  if (geo.angle === 0) levelCrop.current = geo.crop;
+  const level = () => {
+    navigator.vibrate?.(8);
+    const was = levelCrop.current, c0 = geo.crop;
+    const cap = was ? Math.max(1, Math.min(was.w / c0.w, was.h / c0.h)) : Infinity;
+    onChange(maximizeCrop(W, H, { ...geo, angle: 0 }, cap), 'geo.level'); onEnd();
+  };
   const dialDown = (e: React.PointerEvent) => {
     e.stopPropagation();
+    const now = performance.now();
+    if (now - lastDialTap.current < 300) { lastDialTap.current = 0; level(); return; } // double tap: back to 0°
+    lastDialTap.current = now;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dial.current = { x: e.clientX, angle: geo.angle, geo }; setBusy('dial'); onDial(true);
   };
   const dialMove = (e: React.PointerEvent) => {
     const d = dial.current; if (!d) return;
+    if (Math.abs(e.clientX - d.x) > 4) lastDialTap.current = 0;
     let a = Math.round(Math.max(-45, Math.min(45, d.angle - (e.clientX - d.x) * 0.1)) * 10) / 10;
     if (Math.abs(a) < 0.15) a = 0;
     if ((geo.angle === 0) !== (a === 0)) navigator.vibrate?.(6);
@@ -169,7 +191,7 @@ export function CropView({ geo, W, H, top, bottom, grid, labels, locked, onChang
   // ---- drawing ----
   const lines = grid === 'fine' ? 8 : 3;
   const showGrid = busy !== null || grid === 'fine';
-  const t = animate ? 'left .28s, top .28s, width .28s, height .28s' : 'none';
+  const t = gliding ? 'left .32s cubic-bezier(.2,.8,.2,1), top .32s cubic-bezier(.2,.8,.2,1), width .32s cubic-bezier(.2,.8,.2,1), height .32s cubic-bezier(.2,.8,.2,1)' : 'none';
   const corner = (v: 'n' | 's', h: 'e' | 'w') => (
     <div key={v + h} onPointerDown={handleDown(`${v}${h}` as Zone)} onPointerMove={handleMove} onPointerUp={handleUp} onPointerCancel={handleUp} data-crop="1"
       style={{ position: 'absolute', width: 48, height: 48, [v === 'n' ? 'top' : 'bottom']: -24, [h === 'w' ? 'left' : 'right']: -24, touchAction: 'none', zIndex: 2 }}>
@@ -221,10 +243,14 @@ export function CropView({ geo, W, H, top, bottom, grid, labels, locked, onChang
       <div role="slider" aria-label={labels.dial} aria-valuemin={-45} aria-valuemax={45} aria-valuenow={geo.angle} tabIndex={0} data-crop="dial"
         onPointerDown={dialDown} onPointerMove={dialMove} onPointerUp={dialUp} onPointerCancel={dialUp}
         onKeyDown={(e) => { const k = e.key === 'ArrowLeft' ? -0.1 : e.key === 'ArrowRight' ? 0.1 : 0; if (k) { e.preventDefault(); onChange(fitCrop(W, H, { ...geo, angle: Math.max(-45, Math.min(45, Math.round((geo.angle + k) * 10) / 10)) }), 'geo.angle'); onEnd(); } }}
-        style={{ position: 'absolute', left: (box.w - dialW) / 2, top: dialY, width: dialW, height: DIAL_H - 8, touchAction: 'none', transition: animate ? 'top .28s' : 'none' }}>
+        style={{ position: 'absolute', left: (box.w - dialW) / 2, top: dialY, width: dialW, height: DIAL_H - 8, touchAction: 'none', transition: gliding ? 'top .32s cubic-bezier(.2,.8,.2,1)' : 'none' }}>
         <svg width={dialW} height={18} style={{ display: 'block' }} aria-hidden="true">{ticks}<path d={`M${dialW / 2} 0v9`} stroke="#fff" strokeWidth={2} /></svg>
         <div style={{ textAlign: 'center', fontSize: 12, fontFamily: 'var(--font-mono)', color: geo.angle ? 'var(--volt)' : '#fff', marginTop: 1 }}>{fmt}°</div>
       </div>
+      {/* quick reset to 0° */}
+      <button aria-label={labels.level} onPointerDown={(e) => e.stopPropagation()} onClick={level} className="dial-reset"
+        style={{ position: 'absolute', left: (box.w + dialW) / 2 + 6, top: dialY + 6, height: 26, padding: '0 8px', border: 0, borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,.55)', color: '#fff', fontSize: 12, fontFamily: 'var(--font-mono)',
+          opacity: geo.angle ? 1 : 0, pointerEvents: geo.angle ? 'auto' : 'none', transition: gliding ? 'opacity .2s, top .32s cubic-bezier(.2,.8,.2,1)' : 'opacity .2s' }}>0°</button>
       {/* tools on the photo */}
       <div style={{ position: 'absolute', left: 12, top: btnY, display: 'flex', gap: 10 }}>
         {iconBtn(labels.auto, onAuto, <IconLevel />)}
