@@ -1,17 +1,46 @@
 // Pure helpers for the on-device selection models: input tensors, output decoding and edge refinement.
 // Everything here works on plain typed arrays so it runs in a worker and in unit tests alike.
 
-import type { AiModel } from '../doc/masks';
+import type { AiModel, PersonPart } from '../doc/masks';
 export type { AiModel };
-export type NetModel = 'subject' | 'sky';
+export type NetModel = 'subject' | 'sky' | 'people' | 'remove';
 
 export interface ModelInfo { file: string; bytes: number; sha256: string }
 /** Bundled with the app (served from our own origin) and fetched only on first use. */
 export const MODELS: Record<NetModel, ModelInfo> = {
   subject: { file: 'models/subject-u2netp.onnx', bytes: 4574861, sha256: '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8' },
-  sky: { file: 'models/sky-deeplabv3-mnv2-ade20k.onnx', bytes: 9196056, sha256: '49f8e244f5b3aec845a9c98f51f25e379e051fea70a484416a609dc90a05110e' }
+  sky: { file: 'models/sky-deeplabv3-mnv2-ade20k.onnx', bytes: 9196056, sha256: '49f8e244f5b3aec845a9c98f51f25e379e051fea70a484416a609dc90a05110e' },
+  people: { file: 'models/people-selfie-multiclass.onnx', bytes: 16454482, sha256: '2be0ccb597f392cffb2c4c93cb379df8149fdc1a969a0a3fe86da864e096918c' },
+  remove: { file: 'models/remove-migan-512.onnx', bytes: 28079181, sha256: '6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b' }
 };
-export const netOf = (m: AiModel): NetModel => (m === 'sky' ? 'sky' : 'subject');
+export const netOf = (m: AiModel): NetModel => (m === 'sky' ? 'sky' : m === 'people' ? 'people' : 'subject');
+
+/** People model (MediaPipe multiclass selfie): the photo stretched to 256 × 256, NHWC, 0…1. */
+export function peopleInput(rgba: Uint8Array, W: number, H: number, S = 256): Float32Array {
+  const t = new Float32Array(S * S * 3), px = [0, 0, 0], sx = W / S, sy = H / S;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    boxRGB(rgba, W, H, x * sx, y * sy, (x + 1) * sx, (y + 1) * sy, px);
+    const o = (y * S + x) * 3;
+    t[o] = px[0] / 255; t[o + 1] = px[1] / 255; t[o + 2] = px[2] / 255;
+  }
+  return t;
+}
+export const PART_CLASS: Record<PersonPart, number> = { hair: 1, bodySkin: 2, faceSkin: 3, clothes: 4, accessories: 5 };
+/** People logits [1, S, S, 6] → probability that a pixel belongs to any of `parts`, resampled to W × H. */
+export function peopleOutput(logits: Float32Array, S: number, C: number, parts: PersonPart[], W: number, H: number): Float32Array {
+  const p = new Float32Array(S * S), want = parts.map((k) => PART_CLASS[k]);
+  for (let i = 0; i < S * S; i++) {
+    const o = i * C;
+    let m = -Infinity;
+    for (let c = 0; c < C; c++) m = Math.max(m, logits[o + c]);
+    let s = 0, w = 0;
+    for (let c = 0; c < C; c++) { const e = Math.exp(logits[o + c] - m); s += e; if (want.includes(c)) w += e; }
+    p[i] = w / s;
+  }
+  const out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = sample(p, S, S, ((x + 0.5) * S) / W - 0.5, ((y + 0.5) * S) / H - 0.5);
+  return out;
+}
 
 /** Bilinear sample of a single-channel float image at (x, y) in pixel-centre coordinates. */
 function sample(src: Float32Array, w: number, h: number, x: number, y: number) {

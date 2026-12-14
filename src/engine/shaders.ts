@@ -456,3 +456,25 @@ void main() {
   if (s.x < -0.5 || s.y < -0.5 || s.x > uInSize.x + 0.5 || s.y > uInSize.y + 0.5) { outColor = vec4(0.07, 0.07, 0.08, 1.0); return; }
   outColor = vec4(texture(uIn, vec2(s.x / uInSize.x, 1.0 - s.y / uInSize.y)).rgb, 1.0);
 }`;
+
+/** Retouch passes: draws a texture region into a rectangle (clip space); used to copy the source, place removal patches
+ *  and read back crops. Mode 0 copies, 1 decodes sRGB (patch onto linear RAW data), 2 encodes sRGB (linear → 8-bit). */
+export const RECT_VERT = `#version 300 es
+in vec2 aPos;
+uniform vec4 uRect;
+out vec2 vUV;
+void main() { vec2 t = aPos * 0.5 + 0.5; vUV = t; gl_Position = vec4(mix(uRect.xy, uRect.zw, t), 0.0, 1.0); }`;
+export const RECT_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec4 uUV;
+uniform int uMode;
+in vec2 vUV;
+out vec4 outColor;
+vec3 toLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 toSrgb(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+void main() {
+  vec4 c = texture(uTex, uUV.xy + vUV * uUV.zw);
+  if (uMode == 1) c.rgb = toLin(c.rgb); else if (uMode == 2) c.rgb = toSrgb(c.rgb);
+  outColor = c;
+}`;

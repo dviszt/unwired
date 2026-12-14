@@ -1,11 +1,11 @@
 // Masking UI in the style of mobile Lightroom: nothing covers the photo by default. A slim rail on the right lists the
 // masks (+ on top, tap the selected one for its options), a slim rail on the left holds the tool settings (brush size,
 // feather, flow, paint / erase) with small vertical sliders, and the local sliders open only when a category is tapped.
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useT, type MessageKey } from '../i18n';
-import { LOCAL_SPEC, MAX_MASKS, MAX_COMPONENTS, type Mask, type Component, type Shape, type Op, type LocalKey, type AiModel } from '../doc/masks';
+import { LOCAL_SPEC, MAX_MASKS, MAX_COMPONENTS, type Mask, type Component, type Shape, type Op, type LocalKey, type AiModel, type PersonPart, PERSON_PARTS } from '../doc/masks';
 import { Slider, type Track } from './Slider';
-import { IconBrush, IconLinear, IconRadial, IconLuma, IconColorRange, IconSubject, IconSky, IconBackground, IconPlus, IconMinus, IconIntersect, IconPipette, IconInvert, IconTrash, IconSettings, IconCheck } from './icons';
+import { IconBrush, IconLinear, IconRadial, IconLuma, IconColorRange, IconSubject, IconSky, IconBackground, IconPeople, IconPlus, IconMinus, IconIntersect, IconPipette, IconInvert, IconTrash, IconSettings, IconCheck } from './icons';
 
 export interface BrushTool { size: number; feather: number; flow: number; erase: boolean; }
 export type MaskCat = 'light' | 'color' | 'effects' | 'detail';
@@ -17,9 +17,9 @@ export const MASK_CATS: Record<MaskCat, LocalKey[]> = {
 };
 const TRACK: Partial<Record<LocalKey, Track>> = { temperature: 'temp', tint: 'tint', vibrance: 'sat', saturation: 'sat' };
 export const KIND_ICON: Record<Shape['kind'], (p: any) => JSX.Element> = { brush: IconBrush, linear: IconLinear, radial: IconRadial, luma: IconLuma, color: IconColorRange, ai: IconSubject };
-const AI_ICON: Record<AiModel, (p: any) => JSX.Element> = { subject: IconSubject, sky: IconSky, background: IconBackground };
+const AI_ICON: Record<AiModel, (p: any) => JSX.Element> = { subject: IconSubject, sky: IconSky, background: IconBackground, people: IconPeople };
 export const shapeIcon = (s: Shape) => (s.kind === 'ai' ? AI_ICON[s.model] : KIND_ICON[s.kind]);
-export const shapeLabel = (s: Shape): MessageKey => (s.kind === 'ai' ? `mask.kind.${s.model}` : `mask.kind.${s.kind}`) as MessageKey;
+export const shapeLabel = (s: Shape): MessageKey => (s.kind === 'ai' ? (s.model === 'people' && s.parts?.length === 1 ? `mask.part.${s.parts[0]}` : `mask.kind.${s.model}`) : `mask.kind.${s.kind}`) as MessageKey;
 export const maskName = (t: ReturnType<typeof useT>, m: Mask, i: number) => m.name || t('mask.name', { n: i + 1 });
 
 // ---- right rail: masks ----
@@ -129,7 +129,7 @@ export function NewMaskSheet({ op, onCreate, onAi, onClose }: { op: Op | 'new'; 
       </div>
       <div className="bsheet-body">
         {row('subject', IconSubject, 'mask.kind.subject', true)}{row('sky', IconSky, 'mask.kind.sky', true)}
-        {row('background', IconBackground, 'mask.kind.background', true)}
+        {row('background', IconBackground, 'mask.kind.background', true)}{row('people', IconPeople, 'mask.kind.people', true)}
         <div className="menu-sep" />
         {row('brush', IconBrush, 'mask.kind.brush')}{row('linear', IconLinear, 'mask.kind.linear')}{row('radial', IconRadial, 'mask.kind.radial')}
         <div className="menu-sep" />
@@ -212,4 +212,33 @@ export function MaskSliders({ mask, cat, active, onActive, onMask, onEnd }: { ma
       track={TRACK[k]} hidden={!!active && active !== id} onActive={(on) => onActive(on ? id : null)}
       onChange={(v) => onMask({ ...mask, params: { ...mask.params, [k]: v } }, `mask.${k}`, `mask.${mask.id}.${k}`)} onEnd={onEnd} />;
   })}</>;
+}
+
+// ---- bottom sheet: which parts of the people to select (like Lightroom's "Select People") ----
+export function PeopleSheet({ onCreate, onClose, single }: { onCreate: (parts: PersonPart[], separate: boolean) => void; onClose: () => void; single: boolean }) {
+  const t = useT();
+  const [parts, setParts] = useState<PersonPart[]>([...PERSON_PARTS]);
+  const [separate, setSeparate] = useState(false);
+  const all = parts.length === PERSON_PARTS.length;
+  const toggle = (p: PersonPart) => setParts((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : PERSON_PARTS.filter((x) => x === p || cur.includes(x))));
+  const check = (on: boolean) => <span className={'cbox' + (on ? ' on' : '')} aria-hidden="true">{on && <IconCheck width={14} height={14} />}</span>;
+  return (
+    <div className="bsheet" role="dialog" aria-label={t('mask.kind.people')}>
+      <div className="bsheet-head">
+        <h2>{t('mask.kind.people')}</h2>
+        <button className="ed-done" onClick={onClose}>{t('common.cancel').toUpperCase()}</button>
+      </div>
+      <div className="bsheet-body">
+        <button className="list-row" role="checkbox" aria-checked={all} onClick={() => setParts(all ? [] : [...PERSON_PARTS])}>{check(all)}<span style={{ flex: 1 }}>{t('mask.part.all')}</span></button>
+        {PERSON_PARTS.map((p) => (
+          <button key={p} className="list-row" role="checkbox" aria-checked={parts.includes(p)} onClick={() => toggle(p)} style={{ paddingLeft: 30 }}>{check(parts.includes(p))}<span style={{ flex: 1 }}>{t(`mask.part.${p}` as MessageKey)}</span></button>
+        ))}
+        {!single && <>
+          <div className="menu-sep" />
+          <button className="list-row" role="checkbox" aria-checked={separate} disabled={parts.length < 2} onClick={() => setSeparate((v) => !v)}>{check(separate && parts.length > 1)}<span style={{ flex: 1 }}>{t('mask.part.separate')}</span></button>
+        </>}
+        <button className="btn btn-primary btn-block" style={{ marginTop: 12 }} disabled={!parts.length} onClick={() => onCreate(parts, separate && parts.length > 1)}>{t('mask.part.create')}</button>
+      </div>
+    </div>
+  );
 }

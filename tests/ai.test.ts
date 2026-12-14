@@ -64,3 +64,27 @@ describe('AI masks in the document', () => {
     expect(data[5 * 4]).toBe(3); expect(data[5 * 4 + 2]).toBe(2);
   });
 });
+
+import { peopleOutput, PART_CLASS } from '../src/engine/ai';
+import { sanitizeRetouch } from '../src/doc/retouch';
+describe('people and removal', () => {
+  it('adds up the chosen person parts', () => {
+    const S = 2, C = 6, l = new Float32Array(S * S * C);
+    l[0 * C + PART_CLASS.hair] = 10; l[1 * C + PART_CLASS.faceSkin] = 10; l[2 * C + 0] = 10; l[3 * C + PART_CLASS.clothes] = 10;
+    const hair = peopleOutput(l, S, C, ['hair'], 2, 2), skin = peopleOutput(l, S, C, ['faceSkin', 'clothes'], 2, 2);
+    expect(hair[0]).toBeGreaterThan(0.99); expect(hair[1]).toBeLessThan(0.01);
+    expect(skin[1]).toBeGreaterThan(0.99); expect(skin[3]).toBeGreaterThan(0.99); expect(skin[2]).toBeLessThan(0.01);
+  });
+  const ok = 'data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=';
+  it('keeps only valid person parts', () => {
+    const m = newMask({ kind: 'ai', model: 'people', image: ok, parts: ['hair', 'hair', 'clothes'] }, 10, 10);
+    expect((sanitizeMasks([m])[0].components[0].shape as any).parts).toEqual(['hair', 'clothes']);
+    const bad = newMask({ kind: 'ai', model: 'people', image: ok, parts: ['teeth' as any] }, 10, 10);
+    expect(sanitizeMasks([bad])).toEqual([]);
+  });
+  it('sanitises removal patches', () => {
+    const good = { id: 'r1', x: 0.1, y: 0.2, w: 0.05, h: 0.04, image: ok };
+    expect(sanitizeRetouch([good, { ...good, image: 'javascript:alert(1)' }, { ...good, w: -1 }, null, 'x'])).toEqual([good]);
+    expect(sanitizeRetouch('nope')).toEqual([]);
+  });
+});

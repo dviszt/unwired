@@ -39,6 +39,7 @@ export class Renderer {
       case 'stats': this.settle(m.reqId, m.stats); break;
       case 'straighten': this.settle(m.reqId, { angle: m.angle, confidence: m.confidence }); break;
       case 'pickSource': this.settle(m.reqId, { width: m.width, height: m.height, data: m.data }); break;
+      case 'sourceCrop': this.settle(m.reqId, m); break;
       case 'exported': this.settle(m.reqId, m); break;
       case 'error':
         if (m.reqId !== undefined && this.pending.has(m.reqId)) { this.pending.get(m.reqId)!.reject(new Error(m.message)); this.pending.delete(m.reqId); }
@@ -61,6 +62,10 @@ export class Renderer {
   /** Suggested straighten angle (degrees) from the photo's dominant near-horizontal / near-vertical lines. */
   autoStraighten(): Promise<{ angle: number; confidence: number }> { return this.request({ type: 'straighten' }); }
   /** The unedited photo (crop and rotation applied, as on screen), small, as sRGB pixels: for the white balance picker. */
+  /** 8-bit sRGB crop of the (retouched) source; rect in image units; `px` is the crop's rect in preview source pixels. */
+  sourceCrop(x: number, y: number, w: number, h: number, maxSide: number): Promise<{ width: number; height: number; data: Uint8Array; px: { x: number; y: number; w: number; h: number }; srcW: number; srcH: number }> {
+    return this.request({ type: 'sourceCrop', x, y, w, h, maxSide });
+  }
   pickSource(size: number, geo?: Look['geo']): Promise<{ width: number; height: number; data: Uint8Array }> { return this.request({ type: 'pickSource', size, geo }); }
 
   exportBlob(blob: Blob, look: Look, maxSide: number, format: ExportFormat, quality: number, onProgress?: (d: number, t: number) => void) {

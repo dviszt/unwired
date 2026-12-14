@@ -51,6 +51,7 @@ export const IconLuma = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circl
 export const IconColorRange = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" /><path d="M9 15a3 3 0 0 0 3 3" /></svg>;
 export const IconSubject = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="12" cy="8" r="3.5" /><path d="M5 20c1-4 4-6 7-6s6 2 7 6" /><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3" /></svg>;
 export const IconSky = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M7 17a4 4 0 0 1 .5-8 5 5 0 0 1 9.5 1.5A3.5 3.5 0 0 1 17 17z" /><path d="M3 21h18" /></svg>;
+export const IconPeople = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="9" cy="8" r="3" /><path d="M3 19c.8-3.4 3.2-5 6-5s5.2 1.6 6 5" /><circle cx="16.5" cy="9" r="2.4" /><path d="M16 14c2.4 0 4.3 1.4 5 4" /></svg>;
 export const IconBackground = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M3 15l5-5 4 4 3-3 6 6" /><circle cx="16" cy="9" r="1.6" /></svg>;
 export const IconEyeOff = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 3l18 18" /><path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.6 6.6A17 17 0 0 0 2 12s4 7 10 7a10 10 0 0 0 4-.8" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>;
 export const IconInvert = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 21 21 3V21z" fill="currentColor" stroke="none" /></svg>;

@@ -14,6 +14,8 @@
 | LibRaw (inside libraw-wasm) | 0.21 | LGPL 2.1 or CDDL 1.0 (used under LGPL) | https://www.libraw.org |
 | ONNX Runtime Web | 1.22.0 | MIT | https://github.com/microsoft/onnxruntime |
 | U²-Net-p model (subject / background selection) | 2020 weights, ONNX export | Apache 2.0 | https://github.com/xuebinqin/U-2-Net (ONNX: https://huggingface.co/BritishWerewolf/U-2-Netp) |
+| MediaPipe Selfie Multiclass Segmentation (people and their parts) | 256 × 256 float32, converted to ONNX | Apache 2.0 | https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter |
+| MI-GAN (object removal, Picsart AI Research) | pipeline v2 ONNX | MIT | https://github.com/Picsart-AI-Research/MI-GAN (ONNX: https://huggingface.co/andraniksargsyan/migan) |
 | DeepLabV3 MobileNetV2, ADE20K (sky selection) | TF model zoo 2018-12-03, converted to ONNX | Apache 2.0 | https://github.com/tensorflow/models/tree/master/research/deeplab |
 
 The AI models run entirely on the device (WebAssembly, single thread). They are served from the app's own origin,

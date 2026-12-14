@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 // Render worker: owns the WebGL2 context on an OffscreenCanvas and runs the multi-pass develop pipeline
 // for the live preview, the histogram, thumbnails and tiled full-resolution export.
-import { VERT, DEVELOP, BLUR, FINISH, GEO, PARAM_VEC4 } from './shaders';
+import { VERT, DEVELOP, BLUR, FINISH, GEO, RECT_VERT, RECT_FRAG, PARAM_VEC4 } from './shaders';
+import type { Retouch } from '../doc/retouch';
 import { packMasks, validAiImage, MAX_MASKS, TEX_W, DAB, type Mask } from '../doc/masks';
 import { isIdentityGeo, outputSize, outputToSource, sourceBounds, compose, invert, type Affine, type Geometry } from './geometry';
 import type { ToWorker, FromWorker, RenderOpts, ExportFormat, Look, Source, RawFrame, ImageStats } from './protocol';
@@ -16,8 +17,10 @@ let canvas: OffscreenCanvas;
 let maxTex = 4096;
 let floatTargets = false;
 type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> };
-let develop: Prog, blur: Prog, finish: Prog, geoP: Prog;
-let srcTex: WebGLTexture | null = null;
+let develop: Prog, blur: Prog, finish: Prog, geoP: Prog, rectP: Prog;
+let srcTex: WebGLTexture | null = null;   // what the pipeline reads: the original, or its retouched copy
+let origTex: WebGLTexture | null = null;  // the source as loaded
+let retTex: WebGLTexture | null = null, retFb: WebGLFramebuffer | null = null, retKey = '';
 let srcW = 0, srcH = 0, origW = 0, linearIn = false;
 let canvasW = 0, canvasH = 0;
 let curveTex: WebGLTexture, lutTex: WebGLTexture;
@@ -40,9 +43,9 @@ function compile(type: number, src: string) {
   if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader');
   return s;
 }
-function program(frag: string, names: string[]): Prog {
+function program(frag: string, names: string[], vert = VERT): Prog {
   const p = gl.createProgram()!;
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT));
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vert));
   gl.attachShader(p, compile(gl.FRAGMENT_SHADER, frag));
   gl.bindAttribLocation(p, 0, 'aPos');
   gl.linkProgram(p);
@@ -63,6 +66,7 @@ function init(c: OffscreenCanvas) {
   blur = program(BLUR, ['uIn', 'uInSize', 'uOutSize', 'uDir', 'uSigma']);
   finish = program(FINISH, [...common, 'uA', 'uS', 'uM', 'uL', 'uOriginal', 'uOrig', 'uSrcRect', 'uLinearIn', 'uClip', 'uEncode', 'uShowMask', 'uCropM']);
   geoP = program(GEO, ['uIn', 'uInSize', 'uOutSize', 'uM']);
+  rectP = program(RECT_FRAG, ['uTex', 'uUV', 'uMode', 'uRect'], RECT_VERT);
   const buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -336,10 +340,97 @@ function setMasks(masks: Mask[] | undefined) {
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEX_W, MAX_MASKS, gl.RGBA, gl.FLOAT, packed.data);
 }
 
+// ---- retouch (object removal patches) ---------------------------------------------------------------
+interface Patch { tex: WebGLTexture; w: number; h: number; }
+const patches = new Map<string, Patch>();
+const patchKey = (r: Retouch) => `${r.id}|${r.image.length}|${r.image.slice(-48)}`;
+async function ready(look: Look | undefined) {
+  if (!look) return;
+  if (needsRasters(look.masks)) await ensureRasters(look.masks);
+  for (const r of look.retouch ?? []) {
+    const k = patchKey(r);
+    if (patches.has(k) || !validAiImage(r.image)) continue;
+    const bmp = await createImageBitmap(await (await fetch(r.image)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const tex = makeTex();
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+    patches.set(k, { tex, w: bmp.width, h: bmp.height });
+    bmp.close();
+  }
+  if (patches.size > 96) { // forget patches no longer used by this look
+    const keep = new Set((look.retouch ?? []).map(patchKey));
+    for (const [k, p] of patches) if (!keep.has(k)) { gl.deleteTexture(p.tex); patches.delete(k); }
+  }
+}
+/** Draws `tex` (region uv of it) into the pixel rectangle (x, y, w, h) of a target of tw × th whose row 0 is the image top. */
+function drawRect(tex: WebGLTexture, uv: [number, number, number, number], x: number, y: number, w: number, h: number, tw: number, th: number, mode: number) {
+  gl.useProgram(rectP.p);
+  bindTex(0, tex); gl.uniform1i(rectP.u.uTex, 0);
+  gl.uniform4f(rectP.u.uUV, uv[0], uv[1], uv[2], uv[3]);
+  gl.uniform1i(rectP.u.uMode, mode);
+  gl.uniform4f(rectP.u.uRect, (x / tw) * 2 - 1, (y / th) * 2 - 1, ((x + w) / tw) * 2 - 1, ((y + h) / th) * 2 - 1);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+/** Blends the removal patches into a source region: target holds image pixels (ox, oy) … (ox + tw, oy + th) of an image whose long side is L. */
+function drawPatches(list: Retouch[] | undefined, fb: WebGLFramebuffer, tw: number, th: number, ox: number, oy: number, L: number, linear: boolean) {
+  if (!list?.length) return;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, tw, th);
+  gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+  for (const r of list) {
+    const p = patches.get(patchKey(r));
+    if (!p) continue;
+    const x = r.x * L - ox, y = r.y * L - oy, w = r.w * L, h = r.h * L;
+    if (x > tw || y > th || x + w < 0 || y + h < 0) continue;
+    drawRect(p.tex, [0, 0, 1, 1], x, y, w, h, tw, th, linear ? 1 : 0);
+  }
+  gl.disable(gl.BLEND);
+}
+/** Keeps srcTex = the original with the look's removals applied (re-done only when the list changes). */
+function applyRetouch(list: Retouch[] | undefined) {
+  if (!origTex) return;
+  const key = (list ?? []).map(patchKey).join(',') + (list?.every((r) => patches.has(patchKey(r))) ? '' : '?');
+  if (key === retKey) return;
+  retKey = key;
+  if (!list?.length || (linearIn && !floatTargets)) { srcTex = origTex; return; }
+  if (!retTex) {
+    retTex = makeTex();
+    if (linearIn) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, srcW, srcH, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, srcW, srcH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    retFb = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, retFb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, retTex, 0);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, retFb); gl.viewport(0, 0, srcW, srcH);
+  drawRect(origTex, [0, 0, 1, 1], 0, 0, srcW, srcH, srcW, srcH, 0);
+  drawPatches(list, retFb!, srcW, srcH, 0, 0, Math.max(srcW, srcH), linearIn);
+  srcTex = retTex;
+}
+/** A crop of the (retouched) source in 8-bit sRGB, top row first, for object removal. Rect in image units. */
+function sourceCrop(reqId: number, x: number, y: number, w: number, h: number, maxSide: number) {
+  if (!srcTex) throw new Error('no source');
+  if (lastLook) applyRetouch(lastLook.retouch);
+  const L = Math.max(srcW, srcH);
+  const px = Math.max(0, Math.floor(x * L)), py = Math.max(0, Math.floor(y * L));
+  const pw = Math.max(1, Math.min(srcW, Math.ceil((x + w) * L)) - px), ph = Math.max(1, Math.min(srcH, Math.ceil((y + h) * L)) - py);
+  const k = Math.min(1, maxSide / Math.max(pw, ph)), cw = Math.max(1, Math.round(pw * k)), ch = Math.max(1, Math.round(ph * k));
+  const t = target('CROP', cw, ch, 'u8');
+  gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.viewport(0, 0, cw, ch);
+  drawRect(srcTex, [px / srcW, py / srcH, pw / srcW, ph / srcH], 0, 0, cw, ch, cw, ch, linearIn ? 2 : 0);
+  const data = new Uint8Array(cw * ch * 4);
+  gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  post({ type: 'sourceCrop', reqId, width: cw, height: ch, data, px: { x: px, y: py, w: pw, h: ph }, srcW, srcH }, [data.buffer]);
+}
+
 // ---- sources ------------------------------------------------------------------------------------
+function dropSource() {
+  if (origTex) gl.deleteTexture(origTex);
+  if (retTex) gl.deleteTexture(retTex);
+  if (retFb) gl.deleteFramebuffer(retFb);
+  origTex = srcTex = retTex = retFb = null; retKey = '';
+}
 function load(source: Source) {
-  if (srcTex) gl.deleteTexture(srcTex);
-  srcTex = makeTex();
+  dropSource();
+  srcTex = origTex = makeTex();
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   origW = source.origW;
   if (source.kind === 'bitmap') {
@@ -361,6 +452,7 @@ function load(source: Source) {
 
 function setLook(look: Look) {
   lastLook = look;
+  applyRetouch(look.retouch);
   setMasks(look.masks);
   const want = !isIdentityCurve(look.curve);
   if (want || hasCurve) {
@@ -538,7 +630,7 @@ async function exportImage(reqId: number, source: { kind: 'blob'; blob: Blob } |
   // Output tiles; with geometry a tile's source area is its turned bounding box, so leave room for √2 growth.
   const T = Math.max(256, Math.min(2048, Math.floor((maxTex - 2 * apron - 4) / (g ? 1.42 : 1))));
   const tilesX = Math.ceil(OW / T), tilesY = Math.ceil(OH / T), total = tilesX * tilesY;
-  const tex = makeTex();
+  const tex = makeTex(), tileFb = gl.createFramebuffer()!;
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   let done = 0;
   for (let ty = 0; ty < tilesY; ty++) {
@@ -556,6 +648,11 @@ async function exportImage(reqId: number, source: { kind: 'blob'; blob: Blob } |
         gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
       } else if (raw) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, ew, eh, 0, gl.RGBA, gl.HALF_FLOAT, rgb16ToHalfRGBA(raw.data, W, ex, ey, ew, eh));
+      }
+      if (look.retouch?.length && (!raw || floatTargets)) { // removals, drawn into this tile of the source
+        gl.bindFramebuffer(gl.FRAMEBUFFER, tileFb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        drawPatches(look.retouch, tileFb, ew, eh, ex, ey, Math.max(W, H), !!raw);
       }
       const rect = { x: ex, y: ey, w: ew, h: eh };
       const px = new Uint8Array(iw * ih * 4);
@@ -579,7 +676,7 @@ async function exportImage(reqId: number, source: { kind: 'blob'; blob: Blob } |
       await new Promise((r) => setTimeout(r, 0));
     }
   }
-  gl.deleteTexture(tex);
+  gl.deleteTexture(tex); gl.deleteFramebuffer(tileFb);
   bitmap?.close();
   linearIn = keepLinear;
   releasePool();
@@ -595,14 +692,15 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     switch (m.type) {
       case 'init': init(m.canvas); break;
       case 'load': load(m.source); if (lastLook) queue(); break;
-      case 'render': if (needsRasters(m.look.masks)) await ensureRasters(m.look.masks); setLook(m.look); lastOpts = m.opts; queue(); break;
+      case 'render': await ready(m.look); setLook(m.look); lastOpts = m.opts; queue(); break;
       case 'lut': setLut(m.lut, m.amount); queue(); break;
-      case 'thumb': if (needsRasters(m.look?.masks)) await ensureRasters(m.look?.masks); await thumb(m.size, m.reqId, m.look); break;
+      case 'thumb': await ready(m.look); await thumb(m.size, m.reqId, m.look); break;
       case 'stats': stats(m.reqId); break;
       case 'straighten': straighten(m.reqId); break;
+      case 'sourceCrop': sourceCrop(m.reqId, m.x, m.y, m.w, m.h, m.maxSide); break;
       case 'pickSource': { const r = renderSmallGeo(m.size, { params: { ...DEFAULTS }, geo: m.geo }, true); post({ type: 'pickSource', reqId: m.reqId, width: r.w, height: r.h, data: r.px }, [r.px.buffer]); break; }
-      case 'export': if (needsRasters(m.look.masks)) await ensureRasters(m.look.masks); await exportImage(m.reqId, m.source, m.look, m.maxSide, m.format, m.quality); break;
-      case 'release': if (srcTex) { gl.deleteTexture(srcTex); srcTex = null; } lastLook = null; releasePool(); break;
+      case 'export': await ready(m.look); await exportImage(m.reqId, m.source, m.look, m.maxSide, m.format, m.quality); break;
+      case 'release': dropSource(); lastLook = null; releasePool(); break;
     }
   } catch (err) {
     post({ type: 'error', message: err instanceof Error ? err.message : String(err), reqId: 'reqId' in m ? (m as any).reqId : undefined });

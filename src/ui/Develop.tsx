@@ -21,20 +21,22 @@ import { ColorWheel } from './ColorWheel';
 import { PresetsPanel, saveLookAsPreset, type LookState } from './PresetsPanel';
 import { CropView, type CanvasLayout } from './CropView';
 import { WbPicker } from './WbPicker';
-import { MaskRail, ToolRail, NewMaskSheet, MaskOptionsSheet, MaskSliders, type BrushTool, type MaskCat, type ToolKey } from './MaskUI';
+import { MaskRail, ToolRail, NewMaskSheet, PeopleSheet, MaskOptionsSheet, MaskSliders, type BrushTool, type MaskCat, type ToolKey } from './MaskUI';
 import { MaskOverlay } from './MaskOverlay';
-import { newMask, newShape, mid as maskUid, sanitizeMasks, type Mask, type Op, type Shape, type AiModel } from '../doc/masks';
-import { aiSelect } from '../engine/aiClient';
-import { MODELS, netOf } from '../engine/ai';
+import { newMask, newShape, mid as maskUid, sanitizeMasks, type Mask, type Op, type Shape, type AiModel, type PersonPart } from '../doc/masks';
+import { aiSelect, aiInpaint } from '../engine/aiClient';
+import { sanitizeRetouch, MAX_RETOUCH, type Retouch } from '../doc/retouch';
+import { RemoveOverlay } from './RemoveOverlay';
+import { MODELS, netOf, type NetModel } from '../engine/ai';
 import { apply as applyAff, invert as invertAff, outputToSource } from '../engine/geometry';
 import { wbFromNeutral, samplePatch, autoWhiteBalance } from '../engine/whitebalance';
 import { IDENTITY_GEO, ASPECTS, sanitizeGeo, isIdentityGeo, fitCrop, cropForAspect, rotate90, flip, orientedSize, outputSize, type Geometry, type Aspect } from '../engine/geometry';
 import { CopySheet, pickSettings, itemChanged } from './CopySheet';
 import { EditorMenu, InfoSheet, HelpSheet, type ViewOptions } from './EditorMenu';
 import { IconBack, IconUndo, IconRedo, IconAuto, IconSun, IconThermo, IconEffects, IconDetail, IconOptics, IconPresets, IconCrop, IconAdjust, IconMask, IconRemove,
-  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset, IconCheck, IconPipette, IconEye, IconEyeOff } from './icons';
+  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset, IconCheck, IconPipette, IconEye, IconEyeOff, IconTrash } from './icons';
 
-type Mode = 'presets' | 'crop' | 'adjust' | 'mask';
+type Mode = 'presets' | 'crop' | 'adjust' | 'mask' | 'remove';
 type Cat = 'light' | 'color' | 'effects' | 'detail' | 'optics';
 type Sub = 'curve' | 'mix' | 'grading' | null;
 type Region = 'all' | 'Shadow' | 'Mid' | 'High' | 'Global';
@@ -105,7 +107,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const data = useMemo(() => (layer ? basicDataOf(layer) : {}), [layer]);
   const geo: Geometry = useMemo(() => (data.geo ? sanitizeGeo(data.geo) : IDENTITY_GEO), [data.geo]);
   const masks: Mask[] = data.masks ?? [];
-  const look: LookState = useMemo(() => ({ params, curve: data.curve, geo: isIdentityGeo(geo) ? undefined : geo, masks: data.masks?.length ? data.masks : undefined }), [params, data.curve, geo, data.masks]);
+  const retouch: Retouch[] = useMemo(() => sanitizeRetouch(data.retouch), [data.retouch]);
+  const look: LookState = useMemo(() => ({ params, curve: data.curve, geo: isIdentityGeo(geo) ? undefined : geo, masks: data.masks?.length ? data.masks : undefined, retouch: retouch.length ? retouch : undefined }), [params, data.curve, geo, data.masks, retouch]);
   const srcW = asset?.width ?? 3000, srcH = asset?.height ?? 2000;
   const aspect = (() => {
     const o = mode === 'crop' ? orientedSize(srcW, srcH, geo.orient) : outputSize(srcW, srcH, geo);
@@ -120,7 +123,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [maskId, setMaskId] = useState<string | null>(null);
   const [compId, setCompId] = useState<string | null>(null);
   const [maskAdding, setMaskAdding] = useState<Op | 'new' | null>(null);
-  const [aiBusy, setAiBusy] = useState<{ what: MessageKey; phase: 'download' | 'run'; pct: number } | null>(null);
+  const [peopleFor, setPeopleFor] = useState<Op | 'new' | null>(null);
+  const [aiBusy, setAiBusy] = useState<{ what: MessageKey; net: NetModel; phase: 'download' | 'run'; pct: number } | null>(null);
   const [maskCat, setMaskCat] = useState<MaskCat | null>(null);   // local sliders open only for a tapped category
   const [maskSheet, setMaskSheet] = useState(false);              // the selected mask's options
   const [toolOpen, setToolOpen] = useState<ToolKey | null>(null);
@@ -141,6 +145,12 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const panelKey = `${mode}-${cat}-${sub ?? ''}-${mode === 'crop' ? cropTab : ''}`;
   useLayoutEffect(() => { if (panelRef.current) panelRef.current.scrollTop = 0; }, [panelKey]);
+  // remove tool
+  const removeEntry = useRef<Retouch[] | undefined>(undefined);
+  const [rmSize, setRmSize] = useState(30);
+  const [rmStroke, setRmStroke] = useState<{ pts: number[]; r: number } | null>(null);
+  const [rmSel, setRmSel] = useState<string | null>(null);
+  const [rmPins, setRmPins] = useState(true);
   const cropEntry = useRef<Geometry>(IDENTITY_GEO); // geometry when crop mode was opened, for ✕
   const setGeo = (g: Geometry, label: string, gestureKey?: string) => setLook({}, { geo: isIdentityGeo(g) ? undefined : g }, label, gestureKey);
   const budget = budgetFor(caps?.tier ?? 'mid');
@@ -264,16 +274,26 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     setMaskAdding(null); setMaskPick(false); setMaskCat(null); setToolOpen(null);
     if (kind === 'luma' || kind === 'color') void ensurePickImg();
   };
-  const createAi = async (model: AiModel) => {
-    const r = renderer.current, adding = maskAdding;
+  const createAi = async (model: AiModel, parts?: PersonPart[], separate = false, adding = maskAdding) => {
+    const r = renderer.current;
     if (!r || aiBusy) return;
+    if (model === 'people' && !parts) { setPeopleFor(adding ?? 'new'); setMaskAdding(null); return; }
     const what = `mask.kind.${model}` as MessageKey;
-    setMaskAdding(null);
-    setAiBusy({ what, phase: 'run', pct: -1 });
+    setMaskAdding(null); setPeopleFor(null);
+    setAiBusy({ what, net: netOf(model), phase: 'run', pct: -1 });
     try {
-      const res = await aiSelect(r, model, (p) => setAiBusy({ what, phase: p.phase, pct: p.total ? p.done / p.total : -1 }));
-      if (res.coverage < 0.002 || res.coverage > 0.998) { showToast(t('ai.empty', { what: t(what) })); if (!masks.length) setMaskAdding('new'); return; }
-      createMask({ kind: 'ai', model, image: res.image }, adding);
+      const groups = parts ? (separate ? parts.map((p) => [p]) : [parts]) : undefined;
+      const res = await aiSelect(r, model, (p) => setAiBusy({ what, net: netOf(model), phase: p.phase, pct: p.total ? p.done / p.total : -1 }), groups);
+      const found = res.images.map((im, i) => ({ ...im, parts: groups?.[i] })).filter((im) => im.coverage >= 0.002 && im.coverage <= 0.998);
+      if (!found.length) { showToast(t('ai.empty', { what: t(what) })); if (!masks.length) setMaskAdding('new'); return; }
+      const shapeOf = (im: (typeof found)[number]): Shape => ({ kind: 'ai', model, image: im.image, ...(im.parts ? { parts: im.parts } : {}) });
+      if (found.length === 1 || (adding && adding !== 'new')) createMask(shapeOf(found[0]), adding);
+      else {
+        const made = found.slice(0, 8 - masks.length).map((im) => newMask(shapeOf(im), srcW, srcH));
+        setMasks([...masks, ...made], 'mask.new');
+        const last = made[made.length - 1]; setMaskId(last.id); setCompId(last.components[0].id);
+        setMaskPick(false); setMaskCat(null); setToolOpen(null);
+      }
     } catch (e) {
       logError('ai', e);
       const msg = e instanceof Error ? e.message : String(e);
@@ -291,9 +311,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         for (const c of m.components) {
           if (c.shape.kind !== 'ai') { comps.push(c); continue; }
           const what = `mask.kind.${c.shape.model}` as MessageKey, model = c.shape.model;
-          setAiBusy({ what, phase: 'run', pct: -1 });
-          const res = await aiSelect(r, model, (p) => setAiBusy({ what, phase: p.phase, pct: p.total ? p.done / p.total : -1 }));
-          comps.push({ ...c, shape: { kind: 'ai' as const, model, image: res.image } });
+          setAiBusy({ what, net: netOf(model), phase: 'run', pct: -1 });
+          const parts = c.shape.parts;
+          const res = await aiSelect(r, model, (p) => setAiBusy({ what, net: netOf(model), phase: p.phase, pct: p.total ? p.done / p.total : -1 }), parts ? [parts] : undefined);
+          comps.push({ ...c, shape: { kind: 'ai' as const, model, image: res.image, ...(parts ? { parts } : {}) } });
         }
         out.push({ ...m, components: comps });
       }
@@ -357,9 +378,63 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     }
   };
 
+  // ---- remove: paint over something, it is filled from its surroundings on the phone ----
+  const rmRadius = 0.004 + Math.pow(rmSize / 100, 1.5) * 0.09; // image units
+  const setRetouch = (next: Retouch[], label: string) => setLook({}, { retouch: next.length ? next : undefined }, label);
+  const runRemove = async (pts: number[], r: number) => {
+    const rd = renderer.current;
+    if (!rd || aiBusy || pts.length < 2) return;
+    if (retouch.length >= MAX_RETOUCH) { showToast(t('remove.tooBig')); return; }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); }
+    x0 -= r; y0 -= r; x1 += r; y1 += r;
+    const W = srcW / Lside, H = srcH / Lside;
+    if (Math.max(x1 - x0, y1 - y0) > 0.75) { showToast(t('remove.tooBig')); return; }
+    // context around the hole: about its own size on every side
+    const m = Math.max(0.03, Math.max(x1 - x0, y1 - y0) * 0.9);
+    const cx0 = Math.max(0, x0 - m), cy0 = Math.max(0, y0 - m), cx1 = Math.min(W, x1 + m), cy1 = Math.min(H, y1 + m);
+    const what = 'remove.title' as MessageKey;
+    setAiBusy({ what, net: 'remove', phase: 'run', pct: -1 });
+    try {
+      const crop = await rd.sourceCrop(cx0, cy0, cx1 - cx0, cy1 - cy0, 1024);
+      const L = Math.max(crop.srcW, crop.srcH), u = crop.px.w / L / crop.width; // image units per crop pixel
+      const ox = crop.px.x / L, oy = crop.px.y / L;
+      const cv = new OffscreenCanvas(crop.width, crop.height), cx = cv.getContext('2d')!;
+      cx.strokeStyle = cx.fillStyle = '#fff'; cx.lineCap = cx.lineJoin = 'round'; cx.lineWidth = (2 * r) / u;
+      cx.beginPath();
+      for (let i = 0; i < pts.length; i += 2) { const a = (pts[i] - ox) / u, b = (pts[i + 1] - oy) / u; if (i) cx.lineTo(a, b); else cx.moveTo(a, b); }
+      if (pts.length === 2) { cx.arc((pts[0] - ox) / u, (pts[1] - oy) / u, r / u, 0, Math.PI * 2); cx.fill(); } else cx.stroke();
+      const id = cx.getImageData(0, 0, crop.width, crop.height).data, hole = new Uint8Array(crop.width * crop.height);
+      for (let i = 0; i < hole.length; i++) hole[i] = id[i * 4 + 3] > 96 ? 255 : 0;
+      const res = await aiInpaint(crop, hole, (p) => setAiBusy({ what, net: 'remove', phase: p.phase, pct: p.total ? p.done / p.total : -1 }));
+      const item: Retouch = { id: maskUid('r'), x: ox + res.x * u, y: oy + res.y * u, w: res.w * u, h: res.h * u, image: res.image };
+      setRetouch([...retouch, item], 'remove.add');
+      setRmSel(null);
+    } catch (e) {
+      logError('remove', e);
+      const msg = e instanceof Error ? e.message : String(e);
+      showToast(!navigator.onLine || /fetch|network|model \d/i.test(msg) ? t('ai.offline') : t('ai.failed', { msg }));
+    } finally { setAiBusy(null); setRmStroke(null); }
+  };
+  const rmStrokeRef = useRef<{ pts: number[]; last: [number, number] | null } | null>(null);
+  const removeHandlers = mode === 'remove' && !aiBusy && !loading ? {
+    down: (x: number, y: number) => { const p = toImg(x, y); rmStrokeRef.current = { pts: [p[0], p[1]], last: p }; setRmStroke({ pts: [p[0], p[1]], r: rmRadius }); setRmSel(null); },
+    move: (x: number, y: number) => {
+      const st = rmStrokeRef.current; if (!st) return;
+      const p = toImg(x, y);
+      if (st.last && Math.hypot(p[0] - st.last[0], p[1] - st.last[1]) < rmRadius * 0.25) return;
+      st.pts.push(p[0], p[1]); st.last = p; setRmStroke({ pts: [...st.pts], r: rmRadius });
+    },
+    up: () => { const st = rmStrokeRef.current; rmStrokeRef.current = null; if (st) void runRemove(st.pts, rmRadius); },
+    cancel: () => { rmStrokeRef.current = null; setRmStroke(null); }
+  } : null;
+  const leaveRemove = (keep: boolean) => {
+    if (!keep && JSON.stringify(removeEntry.current ?? []) !== JSON.stringify(data.retouch ?? [])) setLook({}, { retouch: removeEntry.current }, 'remove.cancel');
+    setRmStroke(null); setRmSel(null); setActive(null); setMode('adjust');
+  };
   const leaveMask = (keep: boolean) => {
     if (!keep && JSON.stringify(maskEntry.current ?? []) !== JSON.stringify(data.masks ?? [])) setLook({}, { masks: maskEntry.current }, 'mask.cancel');
-    setMaskAdding(null); setMaskSheet(false); setMaskCat(null); setToolOpen(null); setMaskPick(false); setActive(null); setMode('adjust');
+    setMaskAdding(null); setPeopleFor(null); setMaskSheet(false); setMaskCat(null); setToolOpen(null); setMaskPick(false); setActive(null); setMode('adjust');
   };
   const deleteMask = (id: string) => {
     const next = masks.filter((m) => m.id !== id); setMasks(next, 'mask.delete');
@@ -490,7 +565,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         }
         break;
       case 'previous': if (prev) { applyLook(prev, 'previous'); showToast(t('menu.previousApplied')); } break;
-      case 'reset': setLook({ ...DEFAULTS }, { curve: undefined, lut: undefined, geo: undefined, masks: undefined }, 'reset'); break;
+      case 'reset': setLook({ ...DEFAULTS }, { curve: undefined, lut: undefined, geo: undefined, masks: undefined, retouch: undefined }, 'reset'); break;
     }
   };
 
@@ -560,6 +635,19 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           onChange={(v) => { const st = geoStart.current ?? (geoStart.current = geo); setGeo(fitCrop(srcW, srcH, { ...st, angle: v }), 'geo.angle', 'geo.angle'); }}
           onEnd={() => { geoStart.current = null; endGesture(); }} />
       </>}
+    </>;
+  } else if (mode === 'remove') {
+    panelH = 136;
+    const sel = retouch.find((r) => r.id === rmSel);
+    body = <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 40, padding: '0 4px', color: 'var(--text-muted)', fontSize: 14, ...(active ? { opacity: 0 } : null) }}>
+        <span style={{ flex: 1 }}>{retouch.length ? t('remove.count', { n: retouch.length }) : t('remove.hint')}</span>
+        {sel && <button className="icon-btn" aria-label={t('remove.delete')} onClick={() => { setRetouch(retouch.filter((r) => r.id !== sel.id), 'remove.delete'); setRmSel(null); }}><IconTrash /></button>}
+      </div>
+      <Slider id="rm-size" label={t('remove.size')} value={rmSize} min={1} max={100} step={1} digits={0} defaultValue={30}
+        hidden={!!active && active !== 'rm-size'} onActive={(on) => { setActive(on ? 'rm-size' : null); if (!on) setRmStroke(null); }}
+        onChange={(v) => { setRmSize(v); const c = toImg(0.5, 0.5); setRmStroke({ pts: [c[0], c[1]], r: 0.004 + Math.pow(v / 100, 1.5) * 0.09 }); }}
+        onEnd={() => setRmStroke(null)} />
     </>;
   } else if (mode === 'mask') {
     panelH = maskCat === 'detail' ? 140 : 196;
@@ -669,10 +757,13 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
 
   const hideAll = !chrome;
   const inSub = mode === 'adjust' && sub !== null;
-  const panelAway = (collapsed && mode !== 'crop' && mode !== 'mask') || !!pick || (mode === 'mask' && (!maskCat || !curMask));
+  const panelAway = (collapsed && mode !== 'crop' && mode !== 'mask' && mode !== 'remove') || !!pick || (mode === 'mask' && (!maskCat || !curMask));
   const maskOverlayEl = mode === 'mask' && !maskAdding && curComp && !active ? ({ zoom }: { zoom: number; pinching: boolean }) => (
     <MaskOverlay shape={curComp.shape.kind === 'linear' || curComp.shape.kind === 'radial' ? curComp.shape : null} zoom={zoom} toDisp={toDisp} toImg={toImg} cursor={cursor}
       onChange={(sh) => updateComp(sh, 'mask.shape', `mask.${curComp.id}.shape`)} onEnd={endGesture} />
+  ) : undefined;
+  const removeOverlayEl = mode === 'remove' ? ({ zoom }: { zoom: number; pinching: boolean }) => (
+    <RemoveOverlay zoom={zoom} toDisp={toDisp} stroke={rmStroke} rToDisp={(r) => (r * Lside) / outSz.w} pins={rmPins && !rmStroke && !aiBusy ? retouch : null} selected={rmSel} onSelect={setRmSel} />
   ) : undefined;
   const pickerOverlay = ({ zoom }: { zoom: number; pinching: boolean }) => pick && (
     <WbPicker x={pick.x} y={pick.y} zoom={zoom} rgb={pick.rgb} clipped={pick.clipped} labels={{ accept: t('wb.accept'), warn: t('wb.tooBright'), hint: t('wb.hint') }}
@@ -692,12 +783,11 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const top = 'env(safe-area-inset-top)';
   const activeKey = active && active in SPECS ? (active as ParamKey) : null;
   const catChanged = (c: Cat) => isChanged(params, CAT_KEYS[c]) || (c === 'light' && !isIdentityCurve(data.curve)) || (c === 'color' && isChanged(params, COLOR_EXTRA));
-  const soon = (what: MessageKey) => showToast(t('develop.soonFeature', { what: t(what) }));
 
   return (
     <div className="app" style={{ display: 'block', padding: 0, background: '#000' }}>
       <div style={{ position: 'absolute', left: 0, right: 0, top: hideAll ? 0 : top, bottom: hideAll ? 0 : barsSpace, zIndex: 1 }}>
-        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll || panelAway ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'} overlay={pick ? pickerOverlay : maskOverlayEl} paint={paintHandlers}>
+        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll || panelAway ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'} overlay={pick ? pickerOverlay : mode === 'remove' ? removeOverlayEl : maskOverlayEl} paint={paintHandlers ?? removeHandlers}>
           {cropView}
           {mode === 'mask' && !loading && !active && !maskAdding && !maskSheet && !hideAll && <>
             <MaskRail masks={masks} selected={curMask?.id ?? null} bottom={(maskCat && curMask ? panelH : 0) + 14}
@@ -734,7 +824,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           <div className="ai-busy" role="status" aria-live="polite">
             <div className="ai-spin" aria-hidden="true" />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div>{aiBusy.phase === 'download' ? t('ai.download', { mb: (MODELS[netOf(aiBusy.what === 'mask.kind.sky' ? 'sky' : 'subject')].bytes / 1e6).toFixed(1) }) : t('ai.running', { what: t.lang === 'en' ? t(aiBusy.what).toLowerCase() : t(aiBusy.what) })}</div>
+              <div>{aiBusy.phase === 'download' ? t('ai.download', { mb: (MODELS[aiBusy.net].bytes / 1e6).toFixed(1) }) : aiBusy.net === 'remove' ? t('remove.running') : t('ai.running', { what: t.lang === 'en' ? t(aiBusy.what).toLowerCase() : t(aiBusy.what) })}</div>
               {aiBusy.phase === 'download' && <div className="ai-bar"><i style={{ width: `${Math.round(Math.max(0, aiBusy.pct) * 100)}%` }} /></div>}
               <small>{t('ai.note')}</small>
             </div>
@@ -743,7 +833,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       </div>
 
       <header className="ed-top" style={{ ...fade, ...dim }}>
-        {mode === 'crop' || mode === 'mask'
+        {mode === 'crop' || mode === 'mask' || mode === 'remove'
           ? <span style={{ width: 44 }} />
           : <button className="icon-btn" aria-label={t('common.back')} onClick={() => void leave()}><IconBack /></button>}
         <h1 style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{project.name}</h1>
@@ -753,7 +843,9 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         {save === 'error' && <span className="chip" style={{ color: 'var(--flare-text)' }}>{t('error.generic')}</span>}
         <button className="icon-btn" aria-label={t('common.undo')} disabled={!canUndo} onClick={undo}><IconUndo /></button>
         {canRedo && <button className="icon-btn" aria-label={t('common.redo')} onClick={redo}><IconRedo /></button>}
-        {mode === 'mask' ? (
+        {mode === 'remove' ? (
+          <button className="icon-btn" aria-label={t('remove.pins')} aria-pressed={rmPins} onClick={() => setRmPins((v) => !v)} style={{ color: rmPins ? 'var(--volt)' : undefined }}>{rmPins ? <IconEye /> : <IconEyeOff />}</button>
+        ) : mode === 'mask' ? (
           <button className="icon-btn" aria-label={t('mask.overlay')} aria-pressed={maskOverlay} onClick={() => setMaskOverlay((v) => !v)} style={{ color: maskOverlay ? 'var(--volt)' : undefined }}>{maskOverlay ? <IconEye /> : <IconEyeOff />}</button>
         ) : mode === 'crop' ? null : <>
           <button className="icon-btn export" aria-label={t('export.title')} disabled={!!loading} onClick={() => { setExportResult(null); setSheet('export'); }}><IconDownload /></button>
@@ -796,6 +888,12 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
               <span style={{ fontSize: 16, fontWeight: 500 }}>{t('wb.title')}</span>
               <button className="icon-btn" aria-label={t('wb.accept')} onClick={() => endPick(true)} style={{ color: 'var(--volt)' }}><IconCheck /></button>
             </div>
+          ) : mode === 'remove' ? (
+            <div className="ed-modes" style={{ alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px 8px' }}>
+              <button className="icon-btn" aria-label={t('remove.cancel')} onClick={() => leaveRemove(false)} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
+              <span style={{ fontSize: 16, fontWeight: 500 }}>{t('remove.title')}</span>
+              <button className="icon-btn" aria-label={t('remove.accept')} onClick={() => leaveRemove(true)} style={{ color: 'var(--volt)' }}><IconCheck /></button>
+            </div>
           ) : mode === 'mask' ? (
             <div className="ed-modes" style={{ alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px 8px' }}>
               <button className="icon-btn" aria-label={t('mask.cancel')} onClick={() => leaveMask(false)} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
@@ -815,12 +913,14 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
             <button className="ed-mode" aria-label={t('develop.mode.crop')} aria-pressed={false} onClick={() => { setCollapsed(false); cropEntry.current = geo; setCropTab('aspect'); setMode('crop'); setSub(null); }}><IconCrop /><span className="lbl">{t('develop.mode.cropShort')}</span></button>
             <button className="ed-mode" aria-label={t('develop.mode.adjust')} aria-pressed={mode === 'adjust' && !collapsed} data-current={mode === 'adjust'} onClick={() => toggleMode('adjust')}><IconAdjust /><span className="lbl">{t('develop.mode.adjust')}</span></button>
             <button className="ed-mode" aria-label={t('develop.mode.mask')} aria-pressed={false} onClick={() => toggleMode('mask')}><IconMask /><span className="lbl">{t('develop.mode.maskShort')}</span></button>
-            <button className="ed-mode soon" aria-label={t('develop.mode.remove')} onClick={() => soon('develop.mode.remove')}><IconRemove /><span className="lbl">{t('develop.mode.remove')}</span></button>
+            <button className="ed-mode" aria-label={t('develop.mode.remove')} aria-pressed={false} onClick={() => { setCollapsed(false); setSub(null); removeEntry.current = data.retouch; setRmSel(null); setMode('remove'); }}><IconRemove /><span className="lbl">{t('develop.mode.remove')}</span></button>
           </nav>
           )}
         </div>
       )}
 
+      {mode === 'mask' && peopleFor && <PeopleSheet single={peopleFor !== 'new'} onCreate={(parts, sep) => void createAi('people', parts, sep, peopleFor)}
+        onClose={() => { setPeopleFor(null); if (!masks.length) setMaskAdding('new'); }} />}
       {mode === 'mask' && maskAdding && <NewMaskSheet op={maskAdding} onCreate={(k) => createMask(k)} onAi={(m) => void createAi(m)}
         onClose={() => { setMaskAdding(null); if (!masks.length) leaveMask(true); }} />}
       {mode === 'mask' && maskSheet && curMask && <MaskOptionsSheet mask={curMask} index={masks.indexOf(curMask)} compId={curComp?.id ?? null} picking={maskPick}

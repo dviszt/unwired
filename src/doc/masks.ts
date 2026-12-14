@@ -11,8 +11,11 @@ export const LOCAL_SPEC: Record<LocalKey, { min: number; max: number; step: numb
   LOCAL_KEYS.map((k) => [k, k === 'exposure' ? { min: -4, max: 4, step: 0.01, digits: 2 } : k === 'sharpen' || k === 'noise' ? { min: -100, max: 100, step: 1, digits: 0 } : { min: -100, max: 100, step: 1, digits: 0 }])
 ) as Record<LocalKey, { min: number; max: number; step: number; digits: number }>;
 
-export type AiModel = 'subject' | 'sky' | 'background';
-export const AI_MODELS: AiModel[] = ['subject', 'sky', 'background'];
+export type AiModel = 'subject' | 'sky' | 'background' | 'people';
+export const AI_MODELS: AiModel[] = ['subject', 'sky', 'background', 'people'];
+/** Parts of a person (the people model's classes, background excluded). */
+export type PersonPart = 'hair' | 'bodySkin' | 'faceSkin' | 'clothes' | 'accessories';
+export const PERSON_PARTS: PersonPart[] = ['faceSkin', 'bodySkin', 'hair', 'clothes', 'accessories'];
 /** AI selections are stored as a small grey image (≤ 1024 px) inside the edit; only well-formed base64 WebP/PNG is accepted. */
 export const validAiImage = (v: unknown): v is string =>
   typeof v === 'string' && v.length < 3_000_000 && /^data:image\/(webp|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
@@ -24,7 +27,7 @@ export type Shape =
   | { kind: 'brush'; dabs: number[] }                                                                    // [x, y, radius, hardness 0…1, flow 0…1, erase 0/1] × n
   | { kind: 'luma'; lo: number; hi: number; feather: number }                                            // 0…1 perceptual luminance
   | { kind: 'color'; hue: number; range: number; minSat: number }                                        // degrees, degrees, 0…1
-  | { kind: 'ai'; model: AiModel; image: string };                                                      // on-device selection, grey WebP/PNG data URL
+  | { kind: 'ai'; model: AiModel; image: string; parts?: PersonPart[] };                                                      // on-device selection, grey WebP/PNG data URL
 export interface Component { id: string; op: Op; shape: Shape; }
 export interface Mask { id: string; name: string; components: Component[]; invert: boolean; amount: number; hidden: boolean; params: LocalParams; }
 
@@ -94,8 +97,8 @@ export function sanitizeMasks(v: unknown): Mask[] {
       else if (s.kind === 'brush') ok = Array.isArray(s.dabs) && s.dabs.length % DAB === 0 && s.dabs.length <= 6 * 20000 && s.dabs.every((x: unknown) => num(x, -2, 3));
       else if (s.kind === 'luma') ok = num(s.lo, 0, 1) && num(s.hi, 0, 1) && num(s.feather, 0, 1);
       else if (s.kind === 'color') ok = num(s.hue, 0, 360) && num(s.range, 1, 180) && num(s.minSat, 0, 1);
-      else if (s.kind === 'ai') ok = AI_MODELS.includes(s.model) && validAiImage(s.image);
-      if (ok) comps.push({ id: typeof c.id === 'string' ? c.id.slice(0, 40) : mid('c'), op, shape: s.kind === 'brush' ? { kind: 'brush', dabs: [...s.dabs] } : { ...s } });
+      else if (s.kind === 'ai') ok = AI_MODELS.includes(s.model) && validAiImage(s.image) && (s.parts === undefined || (Array.isArray(s.parts) && s.parts.length > 0 && s.parts.length <= 5 && s.parts.every((x: unknown) => PERSON_PARTS.includes(x as PersonPart))));
+      if (ok) comps.push({ id: typeof c.id === 'string' ? c.id.slice(0, 40) : mid('c'), op, shape: s.kind === 'brush' ? { kind: 'brush', dabs: [...s.dabs] } : s.kind === 'ai' ? { kind: 'ai', model: s.model, image: s.image, ...(s.parts ? { parts: [...new Set(s.parts as PersonPart[])] } : {}) } : { ...s } });
     }
     if (!comps.length) continue;
     const params: LocalParams = {};

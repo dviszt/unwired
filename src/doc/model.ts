@@ -1,5 +1,6 @@
 import type { Geometry } from '../engine/geometry';
 import type { Mask } from './masks';
+import type { Retouch } from './retouch';
 // UnWired project document. See "5. Projektformátum és adatmodell" in the development docs.
 export const SCHEMA_VERSION = 1;
 
@@ -25,7 +26,7 @@ import { DEFAULTS, PARAM_KEYS, type DevelopParams, type Curve } from './params';
 export type BasicParams = DevelopParams;
 export const BASIC_DEFAULTS: BasicParams = DEFAULTS;
 /** Non-numeric develop data: the tone curve and an optional 3D LUT (an asset of the project). */
-export interface EffectData { curve?: Curve; lut?: { asset: string; amount: number; name: string }; geo?: Geometry; masks?: Mask[]; }
+export interface EffectData { curve?: Curve; lut?: { asset: string; amount: number; name: string }; geo?: Geometry; masks?: Mask[]; retouch?: Retouch[]; }
 export interface Effect { id: string; type: EffectType; enabled: boolean; params: Record<string, Param>; data?: EffectData; }
 
 export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'softLight' | 'add' | 'difference' | 'color' | 'luminosity';

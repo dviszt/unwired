@@ -1,13 +1,16 @@
-// Main-thread handle for the on-device selection worker (started on first use only).
+// Main-thread handle for the on-device AI worker (started on first use only).
 import AiWorker from './ai.worker?worker';
 import type { AiReply } from './ai.worker';
 import type { AiModel } from './ai';
+import type { PersonPart } from '../doc/masks';
 import type { Renderer } from './renderer';
 
-let worker: Worker | null = null, reqId = 0;
-const pending = new Map<number, { resolve: (v: AiResult) => void; reject: (e: Error) => void; onProgress?: (p: AiProgress) => void }>();
-export interface AiResult { image: string; width: number; height: number; coverage: number; ms: number }
 export interface AiProgress { phase: 'download' | 'run'; done: number; total: number }
+export interface AiResult { image: string; width: number; height: number; coverage: number; images: { image: string; coverage: number }[]; ms: number }
+export interface InpaintResult { x: number; y: number; w: number; h: number; image: string; ms: number }
+
+let worker: Worker | null = null, reqId = 0;
+const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; onProgress?: (p: AiProgress) => void }>();
 
 function get() {
   if (worker) return worker;
@@ -16,19 +19,27 @@ function get() {
     const m = e.data, p = pending.get(m.reqId);
     if (!p) return;
     if (m.type === 'progress') p.onProgress?.({ phase: m.phase, done: m.done, total: m.total });
-    else { pending.delete(m.reqId); m.type === 'done' ? p.resolve(m) : p.reject(new Error(m.message)); }
+    else { pending.delete(m.reqId); m.type === 'error' ? p.reject(new Error(m.message)) : p.resolve(m); }
   };
   worker.onerror = (e) => { for (const p of pending.values()) p.reject(new Error(e.message || 'ai worker')); pending.clear(); worker?.terminate(); worker = null; };
   return worker;
 }
-
-/** Runs a selection model on the photo (source orientation, ≤ 1024 px) and returns the mask as a grey image data URL. */
-export async function aiSelect(renderer: Renderer, model: AiModel, onProgress?: (p: AiProgress) => void) {
-  const src = await renderer.pickSource(1024);
+function request<T>(msg: Record<string, unknown>, transfer: Transferable[], onProgress?: (p: AiProgress) => void): Promise<T> {
   const id = ++reqId, w = get();
   const base = new URL(import.meta.env.BASE_URL, location.href).href;
-  return new Promise<AiResult>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     pending.set(id, { resolve, reject, onProgress });
-    w.postMessage({ type: 'run', reqId: id, base, model, width: src.width, height: src.height, data: src.data }, [src.data.buffer]);
+    w.postMessage({ ...msg, reqId: id, base }, transfer);
   });
+}
+
+/** Runs a selection model on the photo (source orientation, ≤ 1024 px); returns grey mask image(s) as data URLs. */
+export async function aiSelect(renderer: Renderer, model: AiModel, onProgress?: (p: AiProgress) => void, groups?: PersonPart[][]) {
+  const src = await renderer.pickSource(1024);
+  return request<AiResult>({ type: 'run', model, groups, width: src.width, height: src.height, data: src.data }, [src.data.buffer], onProgress);
+}
+
+/** Fills the hole (255 = remove) of an RGBA crop; returns the changed area as an RGBA patch in crop pixels. */
+export function aiInpaint(crop: { width: number; height: number; data: Uint8Array }, hole: Uint8Array, onProgress?: (p: AiProgress) => void) {
+  return request<InpaintResult>({ type: 'inpaint', width: crop.width, height: crop.height, data: crop.data, hole }, [crop.data.buffer, hole.buffer], onProgress);
 }
