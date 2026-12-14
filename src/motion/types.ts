@@ -29,6 +29,7 @@ export interface MLayer {
   fit?: 'cover' | 'contain' | 'none'; // media scaled to the comp at scale 100 %
   effects: Effect[];
   label?: number;               // timeline colour label 0…7
+  cutout?: { bg: string; color?: string }; // video editor: AI cut-out with this background
 }
 export interface MComp {
   width: number; height: number; fps: number; duration: number; background: string;

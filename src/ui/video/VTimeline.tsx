@@ -12,15 +12,17 @@ import { IconLock, IconEye, IconEyeOff, IconMusic } from '../icons';
 
 export type Tool = 'select' | 'blade' | 'ripple' | 'roll' | 'slip' | 'slide';
 const RULER = 26, HEAD = 58, EDGE = 16;
-const rowH = (t: VTrack) => (t.kind === 'video' ? 54 : 42);
-const COLORS: Record<VClip['kind'], string> = { video: '#27445a', image: '#2c4a3a', audio: '#1d3340', text: '#3a2f6b', solid: '#4a2c3a', adjust: '#34373f' };
+// tracks with nothing on them shrink to a thin strip (they can still take clips)
+let emptyIds = new Set<string>();
+const rowH = (t: VTrack) => (emptyIds.has(t.id) ? 18 : t.kind === 'video' ? 46 : 34);
+const COLORS: Record<VClip['kind'], string> = { motion: '#5a2742', video: '#27445a', image: '#2c4a3a', audio: '#1d3340', text: '#3a2f6b', solid: '#4a2c3a', adjust: '#34373f' };
 const LABELS = ['#27445a', '#5a2742', '#5a4327', '#2c5a37', '#3a2f6b', '#5a2727', '#275a58', '#4f5a27'];
 export const fmtTC = (t: number, fps: number) => { const f = Math.floor(t * fps + 1e-6), s = Math.floor(f / fps); return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}:${String(f % fps).padStart(2, '0')}`; };
 
 interface Props {
   seq: VSeq; t: number; sel: string | null; tool: Tool; magnet: boolean; zoom: number; projectId: string; assets: Asset[]; S: VStrings;
   onZoom: (z: number) => void; onSeek: (t: number) => void; onSelect: (id: string | null) => void;
-  onChange: (s: VSeq, label: string, key?: string) => void; onEnd: () => void; onTrack: (t: VTrack) => void;
+  onChange: (s: VSeq, label: string, key?: string) => void; onEnd: () => void; onTrack: (t: VTrack) => void; onHeight?: (h: number) => void;
 }
 type Drag =
   | { m: 'pan'; x: number; y: number; sx: number; sy: number }
@@ -31,6 +33,9 @@ type Drag =
   | { m: 'pinch'; d0: number; z0: number; mid: number; sx: number };
 
 export function VTimeline(p: Props) {
+  emptyIds = new Set(p.seq.tracks.filter((t) => !p.seq.clips.some((c) => c.track === t.id)).map((t) => t.id));
+  const contentH = RULER + p.seq.tracks.reduce((a, t) => a + rowH(t) + 2, 0) + 4;
+  useEffect(() => { p.onHeight?.(contentH); }, [contentH]); // eslint-disable-line react-hooks/exhaustive-deps
   const host = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 300, h: 200 });
   const [scroll, setScroll] = useState({ x: 0, y: 0 });
@@ -192,7 +197,7 @@ export function VTimeline(p: Props) {
         <div style={{ height: RULER }} className="vt-corner">{fmtTC(p.t, p.seq.fps).slice(3)}</div>
         <div style={{ transform: `translateY(${-scroll.y}px)` }}>
           {p.seq.tracks.map((t) => (
-            <div key={t.id} className={'vt-head ' + t.kind} style={{ height: rowH(t), marginBottom: 2 }}>
+            <div key={t.id} className={'vt-head ' + t.kind + (emptyIds.has(t.id) ? ' empty' : '')} style={{ height: rowH(t), marginBottom: 2 }}>
               <button className="vt-name" onClick={() => p.onTrack(t)} aria-label={`${t.name}: ${S.track.lock}, ${S.track.mute}…`}>{t.name}{t.kind === 'audio' && <IconMusic width={11} height={11} />}</button>
               <span className="vt-states">
                 {t.locked && <IconLock width={12} height={12} />}

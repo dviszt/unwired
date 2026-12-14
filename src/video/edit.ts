@@ -281,7 +281,7 @@ export function adjustClip(track: string, start: number, dur = 5): VClip {
 
 // ---- sanitising a stored sequence ----
 const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
-const KINDS: ClipKind[] = ['video', 'image', 'audio', 'text', 'solid', 'adjust'];
+const KINDS: ClipKind[] = ['video', 'image', 'audio', 'text', 'solid', 'adjust', 'motion'];
 export function sanitizeSeq(v: any): VSeq {
   const s = newSeq(Math.round(num(v?.width, 16, 4096, 1920)), Math.round(num(v?.height, 16, 4096, 1080)), Math.round(num(v?.fps, 1, 120, 30)));
   if (typeof v?.background === 'string' && /^#[0-9a-f]{6}$/i.test(v.background)) s.background = v.background;
@@ -299,5 +299,6 @@ export function sanitizeSeq(v: any): VSeq {
   s.music = v?.music && typeof v.music.bpm === 'number' ? { style: String(v.music.style).slice(0, 20), bpm: num(v.music.bpm, 50, 200, 110), volume: num(v.music.volume, 0, 100, 60) } : null;
   s.duck = v?.duck ? { on: !!v.duck.on, amount: num(v.duck.amount, 0, 100, 60) } : null;
   s.master = num(v?.master, 0, 150, 100);
+  s.multicam = v?.multicam && Array.isArray(v.multicam.angles) ? { track: String(v.multicam.track), origin: num(v.multicam.origin, 0, 36000, 0), angles: v.multicam.angles.slice(0, 9).map((a: any) => ({ asset: String(a.asset), offset: num(a.offset, -3600, 3600, 0), name: String(a.name ?? '').slice(0, 30) })) } : null;
   return s;
 }

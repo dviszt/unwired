@@ -38,7 +38,9 @@ const hu = {
   style: 'Stílus', length: 'Hossz', full: 'Teljes', musicSrc: 'Zene', musicGen: 'Generált', musicFile: 'Saját fájl', title: 'Cím (nem kötelező)', make: 'Vágás elkészítése', makeNote: 'Az elemzés a telefonon fut. Az eredmény rendes idővonal, minden vágást átírhatsz.', analyzing: 'Felvételek elemzése…', beats: 'Ütemek keresése…', building: 'Vágás összeállítása…',
   loading: 'Betöltés…', saved: 'Mentve', clipName: 'Klip neve', rename: 'Átnevezés', jump: 'Ugrás', deleteMarker: 'Marker törlése', markerName: 'Marker neve',
   track: { lock: 'Zárolás', mute: 'Némítás', hide: 'Elrejtés', solo: 'Szóló', remove: 'Sáv törlése' } as Record<string, string>,
-  hideUi: 'Kezelőfelület elrejtése',
+  hideUi: 'Kezelőfelület elrejtése', keepPitch: 'Hangmagasság megtartása',
+  cutout: 'Háttér eltávolítása (AI)', cutBg: { none: 'Átlátszó', blur: 'Elmosott háttér', color: 'Színes háttér' } as Record<string, string>, cutOff: 'Kikapcsolás', cutNote: 'Átlátszó háttérnél az alatta lévő sáv látszik – tegyél oda képet vagy videót.', cutDone: 'Háttér eltávolítva',
+  multicam: 'Többkamerás vágás', multicamNote: 'Válassz 2–4 felvételt ugyanarról a jelenetről. A hangjuk alapján időben összeigazítom őket, utána egy koppintással váltasz a nézetek között – lejátszás közben is.', sync: 'Összeigazítás és létrehozás', angles: 'Nézetek', mcDone: 'Nézetek összeigazítva', motionClip: 'Animáció beillesztése', noMotion: 'Még nincs animációs projekted.', resize: 'Húzd a kép és az idővonal arányának állításához (dupla koppintás: automatikus)',
   pip: 'Kép a képben, osztott kép', pipPos: { tl: 'Bal fent', tr: 'Jobb fent', bl: 'Bal lent', br: 'Jobb lent' } as Record<string, string>, splitL: 'Osztott: bal fél', splitR: 'Osztott: jobb fél'
 };
 const en: typeof hu = {
@@ -79,7 +81,9 @@ const en: typeof hu = {
   style: 'Style', length: 'Length', full: 'Full', musicSrc: 'Music', musicGen: 'Generated', musicFile: 'My file', title: 'Title (optional)', make: 'Make the edit', makeNote: 'The analysis runs on the phone. The result is an ordinary timeline: change any cut.', analyzing: 'Analysing footage…', beats: 'Finding the beat…', building: 'Putting the edit together…',
   loading: 'Loading…', saved: 'Saved', clipName: 'Clip name', rename: 'Rename', jump: 'Go', deleteMarker: 'Delete marker', markerName: 'Marker name',
   track: { lock: 'Lock', mute: 'Mute', hide: 'Hide', solo: 'Solo', remove: 'Delete track' },
-  hideUi: 'Hide controls',
+  hideUi: 'Hide controls', keepPitch: 'Keep the pitch',
+  cutout: 'Remove background (AI)', cutBg: { none: 'Transparent', blur: 'Blurred background', color: 'Colour background' }, cutOff: 'Turn off', cutNote: 'With a transparent background the track below shows – put a picture or video there.', cutDone: 'Background removed',
+  multicam: 'Multi-camera edit', multicamNote: 'Pick 2–4 recordings of the same scene. I line them up by their sound, then you switch angles with one tap – while it plays, too.', sync: 'Line up and create', angles: 'Angles', mcDone: 'Angles lined up', motionClip: 'Insert an animation', noMotion: 'You have no animation projects yet.', resize: 'Drag to share the room between picture and timeline (double tap: automatic)',
   pip: 'Picture in picture, split screen', pipPos: { tl: 'Top left', tr: 'Top right', bl: 'Bottom left', br: 'Bottom right' }, splitL: 'Split: left half', splitR: 'Split: right half'
 };
 export function useV() { const lang = useLang((s) => s.lang); return lang === 'en' ? en : hu; }

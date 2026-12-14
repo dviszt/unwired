@@ -4,7 +4,7 @@ import type { Retouch } from './retouch';
 // UnWired project document. See "5. Projektformátum és adatmodell" in the development docs.
 export const SCHEMA_VERSION = 1;
 
-export type AssetKind = 'photo' | 'raw' | 'video' | 'audio' | 'lut' | 'font';
+export type AssetKind = 'photo' | 'raw' | 'video' | 'audio' | 'lut' | 'font' | 'mask';
 export interface Asset {
   id: string;
   kind: AssetKind;

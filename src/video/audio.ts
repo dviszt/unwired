@@ -91,11 +91,16 @@ export async function mixSequence(seq: VSeq, projectId: string, assets: Asset[],
       for (let ch = 0; ch < src.numberOfChannels; ch++) { const s = src.getChannelData(ch), d = buf.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = s[b - 1 - i]; }
       offset = 0;
     }
+    // speed change with the pitch kept (WSOLA time stretch of the used part)
+    if (c.keepPitch !== false && !c.ramp && !c.reverse && Math.abs(c.speed - 1) > 0.01 && c.speed >= 0.25 && c.speed <= 4) {
+      buf = stretch(ctx, buf, offset, span(c), c.speed); offset = 0;
+    }
+    const stretched = buf !== src && !c.reverse;
     const node = ctx.createBufferSource(); node.buffer = buf;
     const t0 = c.start - from;                     // may be negative (starts before the range)
     const startAt = Math.max(0, t0), skip = Math.max(0, -t0);
     if (c.ramp) { for (let t = skip; t <= c.dur; t += 0.05) node.playbackRate.setValueAtTime(speedAt(c, t), startAt + (t - skip)); }
-    else node.playbackRate.value = c.speed;
+    else node.playbackRate.value = stretched ? 1 : c.speed;
     const eqs = [ctx.createBiquadFilter(), ctx.createBiquadFilter(), ctx.createBiquadFilter()];
     eqs[0].type = 'lowshelf'; eqs[0].frequency.value = 200; eqs[0].gain.value = c.audio?.low ?? 0;
     eqs[1].type = 'peaking'; eqs[1].frequency.value = 1500; eqs[1].Q.value = 0.8; eqs[1].gain.value = (c.audio?.mid ?? 0) + (c.audio?.voice ? 3 : 0);
@@ -110,8 +115,8 @@ export async function mixSequence(seq: VSeq, projectId: string, assets: Asset[],
       const duck = isMusic(c) && opt.duck ? opt.duck(c.start + t) : 1;
       g.gain.setValueAtTime(Math.max(0, (evalProp(c.props.volume, t, 100) / 100) * Math.max(0, fi) * Math.max(0, fo) * tvol * gainDb * duck), startAt + (t - skip));
     }
-    const sp = c.ramp ? 1 : c.speed;
-    node.start(startAt, Math.max(0, offset + skip * sp), Math.max(0.01, span(c) - skip * sp));
+    const sp = c.ramp || stretched ? 1 : c.speed;
+    node.start(startAt, Math.max(0, offset + skip * sp), Math.max(0.01, (stretched ? c.dur : span(c)) - skip * sp));
     node.stop(startAt + (c.dur - skip));
     any = true;
   }
@@ -122,6 +127,35 @@ export async function mixSequence(seq: VSeq, projectId: string, assets: Asset[],
     s.connect(g); g.connect(master); s.start(0, from); any = true;
   }
   return any ? ctx.startRendering() : null;
+}
+
+/** Time stretch keeping the pitch (WSOLA): [from, from + len] of buf played `speed` times faster. */
+export function stretch(ctx: BaseAudioContext, buf: AudioBuffer, from: number, len: number, speed: number): AudioBuffer {
+  const sr = buf.sampleRate, a = Math.max(0, Math.floor(from * sr)), b = Math.min(buf.length, Math.ceil((from + len) * sr));
+  const N = 2048, Hs = N / 2, Ha = Hs * speed, D = 512, inLen = Math.max(0, b - a), outLen = Math.max(1, Math.round(inLen / speed));
+  const chs = [...Array(buf.numberOfChannels)].map((_, i) => buf.getChannelData(i).subarray(a, b));
+  const mono = new Float32Array(inLen); for (const c of chs) for (let i = 0; i < inLen; i++) mono[i] += c[i] / chs.length;
+  const out = ctx.createBuffer(buf.numberOfChannels, outLen + N, sr), oc = [...Array(buf.numberOfChannels)].map((_, i) => out.getChannelData(i));
+  const win = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N)), norm = new Float32Array(outLen + N);
+  let prev = 0;
+  for (let k = 0; k * Hs < outLen; k++) {
+    const nominal = Math.round(k * Ha);
+    let best = nominal;
+    if (k > 0) {
+      const nat = prev + Hs; let bestV = -Infinity;
+      for (let d = -D; d <= D; d += 8) {
+        const p = nominal + d; if (p < 0 || p + Hs >= inLen) continue;
+        let s = 0; for (let i = 0; i < Hs; i += 4) s += mono[p + i] * (mono[nat + i] ?? 0);
+        if (s > bestV) { bestV = s; best = p; }
+      }
+    }
+    if (best + N > inLen) best = Math.max(0, inLen - N);
+    const o = k * Hs;
+    for (let i = 0; i < N && o + i < outLen + N; i++) { const w = win[i]; norm[o + i] += w; for (let c = 0; c < chs.length; c++) oc[c][o + i] += (chs[c][best + i] ?? 0) * w; }
+    prev = best;
+  }
+  for (let c = 0; c < oc.length; c++) for (let i = 0; i < oc[c].length; i++) if (norm[i] > 1e-3) oc[c][i] /= norm[i];
+  return out;
 }
 
 // ---- noise reduction (spectral gate) ----

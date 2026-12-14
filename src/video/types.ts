@@ -2,7 +2,7 @@
 // Times are seconds. A clip's keyframes are in clip time (0 = the clip's first frame), so moving a clip keeps them.
 import type { Effect, MLayer, Prop } from '../motion/types';
 
-export type ClipKind = 'video' | 'image' | 'audio' | 'text' | 'solid' | 'adjust';
+export type ClipKind = 'video' | 'image' | 'audio' | 'text' | 'solid' | 'adjust' | 'motion';
 export type TransKind = 'dissolve' | 'dipBlack' | 'dipWhite' | 'slideL' | 'slideR' | 'push' | 'wipeL' | 'wipeR' | 'wipeUp' | 'zoom' | 'whip' | 'spin' | 'blur' | 'flash' | 'glitch';
 export const TRANSITION_KINDS: TransKind[] = ['dissolve', 'dipBlack', 'dipWhite', 'slideL', 'slideR', 'push', 'wipeL', 'wipeR', 'wipeUp', 'zoom', 'whip', 'spin', 'blur', 'flash', 'glitch'];
 
@@ -49,7 +49,9 @@ export interface VClip {
   blend?: MLayer['blend'];
   caption?: boolean;           // a subtitle (exported to SRT)
   role?: 'voice' | 'music' | 'sfx'; // for ducking: music gets quieter under voice
-  motion?: string | null;      // an animation project rendered as a clip (not used yet)
+  keepPitch?: boolean;         // false: the sound gets higher / lower with the speed (default: kept)
+  cutout?: { mask: string; bg: 'none' | 'blur' | 'color'; color?: string } | null; // AI background removal (mask asset)
+  motion?: string | null;      // an animation project (its id) shown as a clip
 }
 export interface VTrack { id: string; kind: 'video' | 'audio'; name: string; muted?: boolean; locked?: boolean; hidden?: boolean; solo?: boolean; volume?: number }
 export interface Marker { t: number; name: string; color?: number }
@@ -60,6 +62,7 @@ export interface VSeq {
   markers: Marker[];
   inOut?: [number, number] | null; // export range
   music?: { style: string; bpm: number; volume: number } | null; // generated royalty-free music for the whole sequence
+  multicam?: { angles: { asset: string; offset: number; name: string }[]; track: string; origin?: number } | null; // synced camera angles
   duck?: { on: boolean; amount: number } | null; // lower music under speech
   master?: number;             // master volume 0…150
 }

@@ -16,9 +16,10 @@ const shift = (props: Record<string, Prop>, dt: number): Record<string, Prop> =>
 export interface Span { a: number; b: number }
 
 function layerOf(c: VClip): MLayer {
-  const kind: MLayer['kind'] = c.kind === 'video' ? 'video' : c.kind === 'image' ? 'image' : c.kind === 'text' ? 'text' : c.kind === 'solid' ? 'solid' : c.kind === 'adjust' ? 'adjust' : 'null';
+  const kind: MLayer['kind'] = c.kind === 'video' ? 'video' : c.kind === 'image' || c.kind === 'motion' ? 'image' : c.kind === 'text' ? 'text' : c.kind === 'solid' ? 'solid' : c.kind === 'adjust' ? 'adjust' : 'null';
   const l: MLayer = { id: c.id, name: c.name, kind, in: c.start, out: end(c), start: 0, speed: 1, visible: true, locked: false, blend: c.blend ?? 'normal', matte: 'none', props: shift(c.props, c.start), effects: c.effects.map((e) => ({ ...e, p: shift(e.p, c.start) })), fit: c.fit };
-  if (c.kind === 'video' || c.kind === 'image') l.asset = c.id;
+  if (c.kind === 'video' || c.kind === 'image' || c.kind === 'motion') l.asset = c.id;
+  if (c.cutout) l.cutout = { bg: c.cutout.bg, color: c.cutout.color };
   if (c.text) l.text = c.text;
   if (c.color) l.color = c.color;
   if (c.flipH || c.flipV) {
@@ -45,8 +46,9 @@ function transition(comp: MComp, a: MLayer | null, b: MLayer, kind: NonNullable<
   }
   const dip = (color: string, blend: MLayer['blend'] = 'normal', quick = false) => {
     a.out = tc; b.in = tc;
-    const f = baseLayer('solid', 'dip', comp, t0, d); f.color = color; f.blend = blend;
-    keys(f, 'opacity', quick ? [[t0, 0, 'out'], [tc, 100, 'in'], [t1, 0]] : [[t0, 0, 'linear'], [tc, 100, 'linear'], [t1, 0]]);
+    const q0 = quick ? tc - d * 0.25 : t0, q1 = quick ? tc + d * 0.3 : t1;
+    const f = baseLayer('solid', 'dip', comp, q0, q1 - q0); f.color = color; f.blend = blend;
+    keys(f, 'opacity', quick ? [[q0, 0, 'out'], [tc, 55, 'in'], [q1, 0]] : [[t0, 0, 'linear'], [tc, 100, 'linear'], [t1, 0]]);
     extra.push(f);
   };
   // both sides overlap the cut by half the duration

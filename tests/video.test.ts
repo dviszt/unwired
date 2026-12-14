@@ -64,3 +64,21 @@ describe('subtitles and colour', () => {
   it('exposure brightens', () => { const img = { width: 1, height: 1, data: new Uint8ClampedArray([100, 100, 100, 255]) } as ImageData; applyGrade(img, { ...GRADE0, exposure: 20 } as any); expect(img.data[0]).toBeGreaterThan(120); });
   it('tone curve passes through its points', () => { const t = curveTable([[0, 0], [128, 180], [255, 255]])!; expect(t[128]).toBe(180); });
 });
+
+import { stretch } from '../src/video/audio';
+import { bestLag } from '../src/video/multicam';
+const fakeBuf = (data: Float32Array[], sr: number) => ({ sampleRate: sr, length: data[0].length, numberOfChannels: data.length, duration: data[0].length / sr, getChannelData: (i: number) => data[i] }) as unknown as AudioBuffer;
+const fakeCtx = { createBuffer: (ch: number, len: number, sr: number) => fakeBuf([...Array(ch)].map(() => new Float32Array(len)), sr) } as unknown as BaseAudioContext;
+describe('audio', () => {
+  it('time stretch keeps the pitch', () => {
+    const sr = 8000, x = new Float32Array(sr * 2).map((_, i) => Math.sin((2 * Math.PI * 440 * i) / sr));
+    const y = stretch(fakeCtx, fakeBuf([x], sr), 0, 2, 2).getChannelData(0).subarray(1000, 7000);
+    let z = 0; for (let i = 1; i < y.length; i++) if (y[i - 1] < 0 && y[i] >= 0) z++;
+    expect(z / (y.length / sr)).toBeGreaterThan(400); expect(z / (y.length / sr)).toBeLessThan(480);
+  });
+  it('finds the offset between two recordings', () => {
+    const a = new Float32Array(3000).map((_, i) => (Math.sin(i * 0.37) + Math.sin(i * 0.071) > 1.2 ? 1 : 0));
+    const b = new Float32Array(3000).map((_, i) => a[i + 250] ?? 0); // b starts 2.5 s later
+    expect(bestLag(a, b, 10).lag).toBeCloseTo(-2.5, 1);
+  });
+});

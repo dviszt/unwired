@@ -27,7 +27,7 @@ export async function hevcSupported(): Promise<boolean> { return typeof VideoEnc
 export async function drawAt(seq: VSeq, media: VMedia, T: number, g: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, scale: number, compiled = compile(seq)) {
   media.seq = seq;
   const { comp, spans } = compiled;
-  await Promise.all(seq.clips.filter((c) => c.kind === 'video' && (() => { const s = spans.get(c.id); return s && T >= s.a && T < s.b; })()).map((c) => media.seekExact(c, T)));
+  await media.seekAll(seq.clips.filter((c) => (c.kind === 'video' || c.motion || c.cutout) && (() => { const s = spans.get(c.id); return s && T >= s.a && T < s.b; })()), T);
   renderFrame(g, comp, T, media, { scale, motionBlur: true });
 }
 

@@ -29,7 +29,13 @@ with sync_playwright() as p:
     page.click('.vd-ib.play'); time.sleep(1.5); page.click('.vd-ib.play'); res['played_to'] = round(st()['t'], 2)
     # tap the first clip on V1 to select it (timeline canvas)
     cv = page.locator('.vt-canvas').bounding_box()
-    rows = {'V2': 26 + 27, 'V1': 26 + 56 + 27, 'A1': 26 + 112 + 21}
+    def rowy(tid):
+        v = page.evaluate('() => window.__uwVideo().seq'); y = 26
+        for t in v['tracks']:
+            empty = not any(c['track'] == t['id'] for c in v['clips']); h = 18 if empty else (46 if t['kind'] == 'video' else 34)
+            if t['id'] == tid: return y + h / 2
+            y += h + 2
+    rows = {'V1': rowy('V1'), 'A1': rowy('A1')}
     page.mouse.click(cv['x'] + 60, cv['y'] + rows['V1']); time.sleep(0.4); res['selected'] = st()['sel'] is not None
     # blade: cut at 3 s (zoom 60 px/s → x = 180)
     page.click('.vd-tool:has-text("Penge")'); page.mouse.click(cv['x'] + 180, cv['y'] + rows['V1']); time.sleep(0.4)
@@ -37,7 +43,7 @@ with sync_playwright() as p:
     s1 = st(); res['after_blade'] = s1['n']
     # select the second part, set 2× speed and a dissolve
     page.mouse.click(cv['x'] + 240, cv['y'] + rows['V1']); time.sleep(0.3)
-    page.click('.vd-tabs button:has-text("Szerkesztés")') if not page.locator('.vd-panel').count() else None
+    page.click('.vd-tabs button:has-text("Szerkesztés")') if not page.locator('.vd-tabs button[aria-pressed="true"]:has-text("Szerkesztés")').count() else None
     page.click('.vp-chip:has-text("2×")'); time.sleep(0.3)
     page.click('.vd-tabs button:has-text("Átmenet")'); time.sleep(0.3); page.click('.vp-look:has-text("Áttűnés")'); time.sleep(0.3)
     page.click('.vd-tabs button:has-text("Szín")'); time.sleep(0.3); page.click('.vp-look:has-text("Kékeszöld")'); time.sleep(0.6)

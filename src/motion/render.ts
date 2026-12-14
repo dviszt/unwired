@@ -4,7 +4,7 @@ import { blendOp } from '../paint/types';
 import { val, evalProp } from './anim';
 import { applyGrade, chromaKey, mosaic, gradeIsOff } from '../video/grade';
 /** What the renderer needs from a media store (motion keys by asset, video by clip). */
-export interface MediaLike { need(id: string): void; source(id: string): CanvasImageSource | null; size(id: string): { w: number; h: number } | null }
+export interface MediaLike { need(id: string): void; source(id: string): CanvasImageSource | null; size(id: string): { w: number; h: number } | null; noPlaceholder?: boolean; maskFor?(id: string): CanvasImageSource | null }
 type Media = MediaLike;
 import type { Effect, MComp, MLayer } from './types';
 
@@ -161,14 +161,28 @@ function drawContent(g: G, l: MLayer, comp: MComp, t: number, media: Media | nul
       const src = l.asset ? media?.source(l.asset) : null;
       const cl = val(l, 'cropL', t), cr = val(l, 'cropR', t), ct = val(l, 'cropT', t), cb = val(l, 'cropB', t);
       if (cl || cr || ct || cb) { const x0 = -w / 2 + (w * Math.max(0, cl)) / 100, y0 = -h / 2 + (h * Math.max(0, ct)) / 100; g.beginPath(); g.rect(x0, y0, Math.max(0, w * (1 - (Math.max(0, cl) + Math.max(0, cr)) / 100)), Math.max(0, h * (1 - (Math.max(0, ct) + Math.max(0, cb)) / 100))); g.clip(); }
-      if (src) g.drawImage(src, -w / 2, -h / 2, w, h);
-      else { g.fillStyle = 'rgba(124,77,255,.35)'; g.fillRect(-w / 2, -h / 2, w, h); }
+      const mask = src && l.cutout && l.asset ? media?.maskFor?.(l.asset) : null;
+      if (src && mask) drawCutout(g, src, mask, w, h, l.cutout!);
+      else if (src) g.drawImage(src, -w / 2, -h / 2, w, h);
+      else if (!media?.noPlaceholder) { g.fillStyle = 'rgba(124,77,255,.35)'; g.fillRect(-w / 2, -h / 2, w, h); }
       break;
     }
     case 'solid': g.fillStyle = l.color ?? '#7c4dff'; g.fillRect(-w / 2, -h / 2, w, h); break;
     case 'shape': drawShape(g, l, t); break;
     case 'text': drawText(g, l, t); break;
   }
+}
+
+/** A person cut out of their background (mask from the AI pass), over nothing, a blurred copy or a colour. */
+let cutC: OffscreenCanvas | null = null;
+function drawCutout(g: G, src: CanvasImageSource, mask: CanvasImageSource, w: number, h: number, cut: { bg: string; color?: string }) {
+  const tw = Math.max(1, Math.min(1920, Math.round(Math.abs(w)))), th = Math.max(1, Math.round((tw * Math.abs(h)) / Math.max(1, Math.abs(w))));
+  if (!cutC || cutC.width !== tw || cutC.height !== th) cutC = new OffscreenCanvas(tw, th);
+  const c = cutC.getContext('2d')!; c.globalCompositeOperation = 'copy'; c.drawImage(src, 0, 0, tw, th);
+  c.globalCompositeOperation = 'destination-in'; c.imageSmoothingQuality = 'high'; c.drawImage(mask, 0, 0, tw, th); c.globalCompositeOperation = 'source-over';
+  if (cut.bg === 'blur') { const f = g.filter; g.filter = `${f === 'none' ? '' : f} blur(${Math.max(6, Math.abs(w) / 60)}px)`; g.drawImage(src, -w / 2, -h / 2, w, h); g.filter = f; }
+  else if (cut.bg === 'color') { g.fillStyle = cut.color ?? '#00b140'; g.fillRect(-w / 2, -h / 2, w, h); }
+  g.drawImage(cutC, -w / 2, -h / 2, w, h);
 }
 
 let tmpA: OffscreenCanvas | null = null, tmpB: OffscreenCanvas | null = null, tmpC: OffscreenCanvas | null = null;

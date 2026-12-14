@@ -19,6 +19,10 @@ import { exportSequence, exportSound, exportStill, hevcSupported, parseSrt, toSr
 import { decodeAsset, denoise, duckCurve, encodeM4a, mixSequence, voiceEnvelope, forgetDecoded } from '../../video/audio';
 import { LUTS, parseCube } from '../../video/grade';
 import { removeSilences, splitScenes, stabilize, reframe } from '../../video/autocut';
+import { makeMasks } from '../../video/cutout';
+import { angleOf, buildMulticam, switchAngle, syncAngles } from '../../video/multicam';
+import { stripOf } from '../../video/thumbs';
+import { uid } from '../../doc/model';
 import { forgetWave } from '../../video/thumbs';
 import type { VClip, VSeq, VTrack } from '../../video/types';
 import { VTimeline, fmtTC, type Tool } from './VTimeline';
@@ -50,8 +54,10 @@ export function Video() {
   const [tool, setTool] = useState<Tool>('select');
   const [magnet, setMagnet] = useState(true);
   const [zoom, setZoom] = useState(60);
-  const [tab, setTab] = useState<Tab | null>('edit');
-  const [sheet, setSheet] = useState<null | 'export' | 'seq' | 'markers' | 'auto' | { track: string } | 'consent'>(null);
+  const [tab, setTab] = useState<Tab | null>(null);
+  const [tlH, setTlH] = useState(140);
+  const [viewH, setViewH] = useState<number | null>(() => { try { const v = Number(localStorage.getItem('unwired.video.viewH')); return v > 0 ? v : null; } catch { return null; } });
+  const [sheet, setSheet] = useState<null | 'export' | 'seq' | 'markers' | 'auto' | { track: string } | 'consent' | 'multicam' | 'motion'>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [hideUi, setHideUi] = useState(false);
   const [sliding, setSliding] = useState(false);
@@ -236,7 +242,16 @@ export function Video() {
       setSeq({ ...seqRef.current, clips: seqRef.current.clips.map((x) => (x.asset === c.asset && (x.kind === 'audio' || x.kind === 'video') ? { ...x, clean: na.id } : x)) }, 'clean'); endGesture(); forgetWave(media.projectId, na.id); showToast(S.denoiseDone);
     }); },
     captions: () => { if (!geminiKey()) { showToast(S.nokey); return; } if (captionConsent) makeCaptions(); else setSheet('consent'); },
-    autoEdit: () => setSheet('auto')
+    autoEdit: () => setSheet('auto'),
+    cutout: () => { const c = seqRef.current.clips.find((x) => x.id === sel); if (!c?.asset || c.kind !== 'video') return; run(S.aiWorking, async () => {
+      const a = assetsRef.current.find((x) => x.id === c.asset)!; const sp = c.speed || 1, from = c.reverse ? c.src : c.src, to = c.src + c.dur * Math.max(sp, 0.01) + 0.2;
+      const blob = await makeMasks(media.projectId, a, Math.max(0, from - 0.2), to, 15, (p) => setBusy(`${S.cutout} ${Math.round(p * 100)}%`));
+      if (!blob) { showToast(S.aiNone); return; }
+      const id = uid('a'), na: Asset = { id, kind: 'mask', path: `assets/${id}.mask`, name: `${a.name} (maszk)`, mime: 'application/octet-stream', hash: '', size: blob.size };
+      await storage.writeAsset(media.projectId, na.path, blob);
+      const list = [...assetsRef.current, na]; assetsRef.current = list; setAssets(list); media.assets = list;
+      setSeq({ ...seqRef.current, clips: seqRef.current.clips.map((x) => (x.id === c.id ? { ...x, cutout: { mask: id, bg: 'none' } } : x)) }, 'cutout'); endGesture(); showToast(S.cutDone);
+    }); }
   };
   const makeCaptions = () => run(S.aiWorking, async () => {
     const s = seqRef.current, voiceOnly: VSeq = { ...s, music: null, clips: s.clips.filter((c) => (c.kind === 'audio' && (c.role ?? 'music') === 'voice') || (c.kind === 'video' && !c.muted)) };
@@ -310,7 +325,7 @@ export function Video() {
   };
 
   // ---- panels ----
-  const ctx: Ctx = { S, lang, seq, clip, t, assets, projectId: media.projectId, upd, setSeq, end: endGesture, onSliding: setSliding, toast: showToast, run, storeFile, insertAsset, pickColor: (cb) => { setPick(() => cb); showToast(S.pick); }, ai, record: () => void record(), recording: !!rec, importSrt, exportSrt };
+  const ctx: Ctx = { S, lang, seq, clip, t, assets, projectId: media.projectId, upd, setSeq, end: endGesture, onSliding: setSliding, toast: showToast, run, storeFile, insertAsset, pickColor: (cb) => { setPick(() => cb); showToast(S.pick); }, ai, record: () => void record(), recording: !!rec, importSrt, exportSrt, openMulticam: () => setSheet('multicam'), openMotion: () => setSheet('motion') };
   const panel = tab && (
     tab === 'edit' ? <EditPanel x={ctx} /> : tab === 'media' ? <MediaPanel x={ctx} onAdd={addSpecial} /> : tab === 'transform' ? <MotionPanel x={ctx} /> : tab === 'color' ? <ColorPanel x={ctx} />
       : tab === 'audio' ? <AudioPanel x={ctx} /> : tab === 'text' ? <TextPanel x={ctx} add={addText} /> : tab === 'fx' ? <FxPanel x={ctx} /> : tab === 'trans' ? <TransPanel x={ctx} /> : <AiPanel x={ctx} />);
@@ -330,13 +345,17 @@ export function Video() {
         <button className="vd-export" onClick={() => setSheet('export')}>{S.export}</button>
       </header>
 
-      <div className="vd-viewer" ref={viewer} onPointerDown={vDown} onPointerMove={vMove} onPointerUp={vUp} onPointerCancel={vUp} style={{ touchAction: 'none' }}>
+      <div className={'vd-viewer' + (viewH && !land ? ' manual' : '')} ref={viewer} onPointerDown={vDown} onPointerMove={vMove} onPointerUp={vUp} onPointerCancel={vUp} style={{ touchAction: 'none', height: viewH && !land ? viewH : undefined }}>
         <canvas ref={canvas} style={{ position: 'absolute', left: vbox.ox, top: vbox.oy, width: seq.width * vbox.s, height: seq.height * vbox.s }} />
         <span className="vd-badge">{seq.width}×{seq.height} · {seq.fps} fps</span>
         {pick && <span className="vd-pickhint">{S.pick}</span>}
         {!seq.clips.length && <button className="vd-emptyadd" onClick={() => setTab('media')}>{S.importMedia}</button>}
       </div>
 
+      {!land && <div className="vd-split" data-ui role="separator" aria-label={S.resize} onDoubleClick={() => { setViewH(null); try { localStorage.removeItem('unwired.video.viewH'); } catch { /* */ } }}
+        onPointerDown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); const y0 = e.clientY, h0 = viewer.current?.clientHeight ?? 200; (e.currentTarget as any)._d = { y0, h0 }; }}
+        onPointerMove={(e) => { const d = (e.currentTarget as any)._d; if (!d) return; const h = Math.max(120, Math.min(window.innerHeight - 220, d.h0 + e.clientY - d.y0)); setViewH(h); }}
+        onPointerUp={(e) => { (e.currentTarget as any)._d = null; try { if (viewH) localStorage.setItem('unwired.video.viewH', String(Math.round(viewH))); } catch { /* */ } }} />}
       <div className="vd-transport" data-ui>
         <span className="vd-tc"><b>{fmtTC(t, seq.fps)}</b> / {fmtTC(dur, seq.fps)}</span>
         <span style={{ flex: 1 }} />
@@ -357,9 +376,10 @@ export function Video() {
         <button className="vd-tool" onClick={() => { setSeq(addTrack(seqRef.current, 'audio'), 'track'); endGesture(); }}>{S.addTrackA}</button>
       </div>
 
-      <div className="vd-timeline" data-ui>
+      {seq.multicam && <MultiBar seq={seq} t={t} assets={assets} projectId={media.projectId} onSwitch={(k) => { setSeq(switchAngle(seqRef.current, tRef.current, k, assetsRef.current), 'angle'); endGesture(); }} />}
+      <div className="vd-timeline" data-ui style={{ height: viewH && !land ? undefined : Math.min(tlH, Math.round(window.innerHeight * (tab ? 0.3 : 0.42))) }}>
         <VTimeline seq={seq} t={t} sel={sel} tool={tool} magnet={magnet} zoom={zoom} projectId={media.projectId} assets={assets} S={S}
-          onZoom={setZoom} onSeek={seek} onSelect={(id) => { setSel(id); if (id && !tab) setTab('edit'); }} onChange={setSeq} onEnd={endGesture} onTrack={(tr) => setSheet({ track: tr.id })} />
+          onZoom={setZoom} onSeek={seek} onSelect={setSel} onChange={setSeq} onEnd={endGesture} onTrack={(tr) => setSheet({ track: tr.id })} onHeight={setTlH} />
       </div>
 
       <div className="vd-dock">
@@ -395,6 +415,18 @@ export function Video() {
         <b>{S.consentTitle}</b><p>{S.consent}</p>
         <div className="pt-opt-row"><span style={{ flex: 1 }} /><button className="pt-chip" onClick={() => setSheet(null)}>{S.cancel}</button><button className="pt-chip primary" onClick={() => { captionConsent = true; setSheet(null); makeCaptions(); }}>{S.send}</button></div>
       </div>}
+      {sheet === 'multicam' && <MulticamSheet assets={assets} onClose={() => setSheet(null)} onMake={(ids) => run(S.aiWorking, async () => {
+        const angles = await syncAngles(media.projectId, ids.map((i) => assetsRef.current.find((a) => a.id === i)!), (p) => setBusy(`${S.multicam} ${Math.round(p * 100)}%`));
+        const s0 = seqRef.current, v = s0.tracks.filter((x) => x.kind === 'video').pop()!.id, a = s0.tracks.find((x) => x.kind === 'audio')!.id;
+        setSeq(buildMulticam(s0, angles, assetsRef.current, v, a, tRef.current), 'multicam'); endGesture(); setSheet(null); showToast(S.mcDone + ': ' + angles.map((x) => `${x.name} ${x.offset >= 0 ? '+' : ''}${x.offset.toFixed(2)} s`).join(', '));
+      })} />}
+      {sheet === 'motion' && <MotionPickSheet onClose={() => setSheet(null)} onPick={async (pid, name) => {
+        const r = await storage.openProject(pid); const m = r.project.settings.motion as any; const d = Number(m?.duration) || 5;
+        const s0 = seqRef.current, at = tRef.current, { s, id } = freeTrack(s0, 'video', at, at + d);
+        let ss = s, tid = id; if (tid === s.tracks.filter((q) => q.kind === 'video').pop()?.id && s.clips.some((c) => c.track === tid)) { ss = addTrack(s, 'video'); tid = ss.tracks[0].id; }
+        const c: VClip = { id: vid('c'), kind: 'motion', track: tid, name, motion: pid, start: at, dur: d, src: 0, speed: 1, srcDur: d, props: {}, fit: 'contain', effects: [], trans: null };
+        setSeq(placeClip(ss, c), 'motion'); setSel(c.id); endGesture(); setSheet(null);
+      }} />}
       {sheet === 'auto' && <AutoCutSheet projectId={media.projectId} assets={assets} onStore={storeFile} onClose={() => setSheet(null)} onDone={(s) => { setSeq(s, 'auto'); endGesture(); setSel(null); setT(0); setSheet(null); }} />}
       <input ref={srtIn} type="file" accept=".srt,text/plain" hidden onChange={async (e) => {
         const f = e.target.files?.[0]; e.target.value = ''; if (!f || f.size > 5e6) return;
@@ -478,6 +510,43 @@ function SeqSheet({ seq, onClose, onChange }: { seq: VSeq; onClose: () => void; 
       <div className="vp-chips">{[24, 25, 30, 50, 60].map((f) => <button key={f} className="vp-chip" aria-pressed={seq.fps === f} onClick={() => onChange({ ...seq, fps: f })}>{f}</button>)}</div>
       <h3 className="vp-h">{S.bg}</h3>
       <input type="color" className="vp-color" value={seq.background} onChange={(e) => onChange({ ...seq, background: e.target.value })} />
+    </Sheet>
+  );
+}
+
+// ---------------- multicam ----------------
+function MultiBar({ seq, t, assets, projectId, onSwitch }: { seq: VSeq; t: number; assets: Asset[]; projectId: string; onSwitch: (k: number) => void }) {
+  const mc = seq.multicam!, cur = angleOf(seq, seq.clips.find((c) => c.track === mc.track && c.start <= t + 1e-3 && end(c) > t + 1e-3));
+  const [, again] = useState(0);
+  return (
+    <div className="vd-multi" data-ui>
+      {mc.angles.map((a, k) => {
+        const as = assets.find((x) => x.id === a.asset), st = as ? stripOf(projectId, as, () => again((n) => n + 1)) : null;
+        const m = t - (mc.origin ?? 0) + a.offset, i = st ? Math.max(0, Math.min(st.n - 1, Math.floor((m / st.dur) * st.n))) : 0;
+        return <button key={k} className="vd-angle" aria-pressed={cur === k} onClick={() => onSwitch(k)}>
+          {st && <canvas width={st.w} height={st.h} ref={(el) => { const g = el?.getContext('2d'); if (g) g.drawImage(st.bmp, i * st.w, 0, st.w, st.h, 0, 0, st.w, st.h); }} />}
+          <span>{k + 1} · {a.name}</span></button>;
+      })}
+    </div>
+  );
+}
+function MulticamSheet({ assets, onClose, onMake }: { assets: Asset[]; onClose: () => void; onMake: (ids: string[]) => void }) {
+  const S = useV(); const vids = assets.filter((a) => a.kind === 'video'); const [ids, setIds] = useState<string[]>(vids.slice(0, 4).map((a) => a.id));
+  return (
+    <Sheet title={S.multicam} onClose={onClose}>
+      <p className="muted" style={{ fontSize: 13, margin: '0 2px 8px' }}>{S.multicamNote}</p>
+      <div className="vp-chips">{vids.map((a) => <button key={a.id} className="vp-chip" aria-pressed={ids.includes(a.id)} onClick={() => setIds((l) => (l.includes(a.id) ? l.filter((x) => x !== a.id) : l.length < 4 ? [...l, a.id] : l))}>▶ {a.name.slice(0, 26)}</button>)}</div>
+      <button className="btn btn-ai btn-block" style={{ marginTop: 10 }} disabled={ids.length < 2} onClick={() => onMake(ids)}>{S.sync}</button>
+    </Sheet>
+  );
+}
+function MotionPickSheet({ onClose, onPick }: { onClose: () => void; onPick: (id: string, name: string) => void }) {
+  const S = useV(); const [list, setList] = useState<{ id: string; name: string }[] | null>(null);
+  useEffect(() => { void storage.listProjects().then((l) => setList(l.filter((p) => p.workspace === 'animate'))); }, []);
+  return (
+    <Sheet title={S.motionClip} onClose={onClose}>
+      {list && !list.length && <p className="vp-empty">{S.noMotion}</p>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{list?.map((p) => <button key={p.id} className="list-row" onClick={() => onPick(p.id, p.name)}>▶ {p.name}</button>)}</div>
     </Sheet>
   );
 }

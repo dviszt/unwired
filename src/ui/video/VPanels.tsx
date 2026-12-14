@@ -22,7 +22,8 @@ export interface Ctx {
   storeFile: (f: File) => Promise<Asset>;
   insertAsset: (a: Asset, mode: 'insert' | 'overwrite') => void;
   pickColor: (cb: (hex: string) => void) => void;
-  ai: { scenes: () => void; silence: () => void; stabilize: (s: number) => void; reframe: () => void; captions: () => void; denoise: () => void; autoEdit: () => void };
+  ai: { scenes: () => void; silence: () => void; stabilize: (s: number) => void; reframe: () => void; captions: () => void; denoise: () => void; autoEdit: () => void; cutout: () => void };
+  openMulticam: () => void; openMotion: () => void;
   record: () => void; recording: boolean; importSrt: () => void; exportSrt: () => void;
 }
 const lt = (c: VClip, t: number) => Math.max(0, Math.min(c.dur, t - c.start));
@@ -77,6 +78,7 @@ export function EditPanel({ x }: { x: Ctx }) {
         <H>{S.ramp}</H>
         <Chips>{Object.keys(S.ramps).map((k) => <Chip key={k} on={k === 'none' ? !c.ramp : false} onClick={() => ramp(k)}>{S.ramps[k]}</Chip>)}</Chips>
         <Chips>
+          <Chip on={c.keepPitch !== false} onClick={() => { x.upd({ keepPitch: c.keepPitch === false }, 'pitch'); x.end(); }}>{S.keepPitch}</Chip>
           {c.kind === 'video' && <Chip on={!!c.reverse} onClick={() => { x.upd({ reverse: !c.reverse }, 'reverse'); x.end(); }}>{S.reverse}</Chip>}
           {c.kind === 'video' && <Chip onClick={() => { x.setSeq(freezeFrame(seq, c.id, t), 'freeze'); x.end(); }}>{S.freeze}</Chip>}
           {c.kind === 'video' && !c.muted && <Chip onClick={() => { x.setSeq(detachAudio(seq, c.id), 'detach'); x.end(); }}>{S.detach}</Chip>}
@@ -337,7 +339,17 @@ export function AiPanel({ x }: { x: Ctx }) {
           {(vid || c.kind === 'audio') && <Chip ai onClick={x.ai.silence}>{S.aiSilence}</Chip>}
           {(vid || c.kind === 'image') && <Chip ai onClick={x.ai.reframe}>{S.aiReframe}</Chip>}
           {(vid || c.kind === 'audio') && !c.clean && <Chip ai onClick={x.ai.denoise}>{S.denoiseRun}</Chip>}
+          {vid && !c.cutout && <Chip ai onClick={x.ai.cutout}>{S.cutout}</Chip>}
         </Chips>
+        {vid && c.cutout && <>
+          <H>{S.cutout}</H>
+          <Chips>
+            {(['none', 'blur', 'color'] as const).map((b) => <Chip key={b} on={c.cutout!.bg === b} onClick={() => { x.upd({ cutout: { ...c.cutout!, bg: b } }, 'cutbg'); x.end(); }}>{S.cutBg[b]}</Chip>)}
+            {c.cutout.bg === 'color' && <input type="color" className="vp-color" value={c.cutout.color ?? '#00b140'} onChange={(e) => x.upd({ cutout: { ...c.cutout!, color: e.target.value } }, 'cutcol', `cc.${c.id}`)} onBlur={x.end} />}
+            <Chip onClick={() => { x.upd({ cutout: null }, 'cutoff'); x.end(); }}>{S.cutOff}</Chip>
+          </Chips>
+          <p className="vp-empty">{S.cutNote}</p>
+        </>}
         {vid && <><Slider id="ai-stab" label={S.aiStabAmt} value={st} min={10} max={100} defaultValue={70} onChange={setSt} onEnd={() => {}} /><Chips><Chip ai onClick={() => x.ai.stabilize(st)}>{S.aiStab}</Chip></Chips></>}
       </>}
     </div>
@@ -356,6 +368,7 @@ export function MediaPanel({ x, onAdd }: { x: Ctx; onAdd: (kind: 'solid' | 'adju
         <Chip on={mode === 'overwrite'} onClick={() => setMode('overwrite')}>{S.overwrite}</Chip>
         <Chip on={mode === 'insert'} onClick={() => setMode('insert')}>{S.insert}</Chip>
       </Chips>
+      <Chips><Chip onClick={x.openMulticam}>{S.multicam}</Chip><Chip onClick={x.openMotion}>+ {S.motionClip}</Chip></Chips>
       <Chips><Chip onClick={() => onAdd('solid')}>+ {S.solid}</Chip><Chip onClick={() => onAdd('adjust')}>+ {S.adjust}</Chip><Chip on={x.recording} onClick={x.record}>{x.recording ? S.recording : '● ' + S.record}</Chip></Chips>
       {!list.length && <p className="vp-empty">{S.noMedia}</p>}
       <div className="vp-bin">
