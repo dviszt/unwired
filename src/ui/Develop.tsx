@@ -404,10 +404,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
 
   const hideAll = !chrome;
   const inSub = mode === 'adjust' && sub !== null;
-  const cropOverlay = mode === 'crop' && !loading && !holdOriginal ? (
-    <CropOverlay geo={geo} W={srcW} H={srcH} grid={active === 'angle' ? 'fine' : 'thirds'} label={t('develop.mode.crop')}
+  const cropOverlay = mode === 'crop' && !loading && !holdOriginal ? ({ zoom, pinching }: { zoom: number; pinching: boolean }) => (
+    <CropOverlay geo={geo} W={srcW} H={srcH} zoom={zoom} pinching={pinching} grid={active === 'angle' ? 'fine' : 'thirds'} label={t('develop.mode.crop')}
       onChange={(g) => setGeo(g, 'geo.crop', 'geo.crop')} onEnd={endGesture} />
-  ) : null;
+  ) : undefined;
   const showBars = !inSub;
   const barsSpace = showBars ? `${barsH}px` : 'env(safe-area-inset-bottom)';
   const fade = { transition: 'opacity .18s' };

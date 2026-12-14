@@ -12,7 +12,7 @@ interface Props {
   bottomInset?: number; // height covered by a floating panel; small images centre above it, tall ones run under it
   /** Crop mode: no zoom or gestures, the image fits above the panel with room for handles, `overlay` sits on the image. */
   locked?: boolean;
-  overlay?: ReactNode;
+  overlay?: (state: { zoom: number; pinching: boolean }) => ReactNode;
   children?: ReactNode;
 }
 
@@ -21,8 +21,9 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   const canvasHost = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ z: 1, x: 0, y: 0 });
   const [box, setBox] = useState({ w: 0, h: 0 });
-  const pts = useRef(new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>());
-  const gesture = useRef<{ d0: number; z0: number; cx0: number; cy0: number; x0: number; y0: number } | null>(null);
+  const [pinching, setPinching] = useState(false);
+  const pts = useRef(new Map<number, { x: number; y: number; sx: number; sy: number; t: number; onCrop: boolean }>());
+  const gesture = useRef<{ d0: number; z0: number; cx0: number; cy0: number; x0: number; y0: number; mx: number; my: number } | null>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout>>();
   const holding = useRef(false);
   const lastTap = useRef(0);
@@ -51,29 +52,36 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   const fitW = box.w && box.h ? Math.max(0, Math.min(availW, availH * aspect)) : 0;
   const fitH = fitW / (aspect || 1);
   const lift = locked ? bottomInset / 2 : Math.max(0, Math.min(bottomInset, box.h - fitH)) / 2;
-  useEffect(() => { if (locked) setView({ z: 1, x: 0, y: 0 }); }, [locked]);
+  useEffect(() => { setView({ z: 1, x: 0, y: 0 }); }, [locked]);
   const clampView = (z: number, x: number, y: number) => {
-    const mx = Math.max(0, (fitW * z - box.w) / 2), my = Math.max(0, (fitH * z - box.h) / 2);
+    // crop mode: the visible area ends at the panel, and a margin lets the frame's edge handles come fully into view
+    const visH = locked ? box.h - bottomInset : box.h, m = locked && z > 1 ? PAD : 0;
+    const mx = Math.max(0, (fitW * z - box.w) / 2 + m), my = Math.max(0, (fitH * z - visH) / 2 + m);
     return { z, x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
   };
 
   const down = (e: React.PointerEvent) => {
-    if (locked) return;
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
+    // In crop mode one finger on the crop frame belongs to the frame; two fingers always zoom and pan the photo.
+    const onCrop = locked && !!(e.target as Element).closest?.('[data-crop]');
+    pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), onCrop });
     maxFingers.current = Math.max(maxFingers.current, pts.current.size);
-    if (pts.current.size === 1) {
+    if (pts.current.size === 1 && locked) { moved.current = false; downAt.current = performance.now(); wasHold.current = false; }
+    else if (pts.current.size === 1) {
       moved.current = false; downAt.current = performance.now(); wasHold.current = false;
       holdTimer.current = setTimeout(() => { if (!moved.current && pts.current.size === 1) { holding.current = true; wasHold.current = true; onHoldOriginal(true); navigator.vibrate?.(8); } }, 350);
     } else {
       clearTimeout(holdTimer.current);
+      setPinching(true);
       startPinch();
     }
   };
   const startPinch = () => {
     const [a, b] = [...pts.current.values()];
     if (!b) return;
-    gesture.current = { d0: Math.hypot(a.x - b.x, a.y - b.y), z0: view.z, cx0: (a.x + b.x) / 2, cy0: (a.y + b.y) / 2, x0: view.x, y0: view.y };
+    const r = wrap.current!.getBoundingClientRect();
+    const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    gesture.current = { d0: Math.hypot(a.x - b.x, a.y - b.y), z0: view.z, cx0: cx, cy0: cy, x0: view.x, y0: view.y, mx: cx - (r.left + r.width / 2), my: cy - (r.top + r.height / 2) };
   };
   const move = (e: React.PointerEvent) => {
     const p = pts.current.get(e.pointerId); if (!p) return;
@@ -85,23 +93,31 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
       const g = gesture.current;
       const z = Math.min(8, Math.max(1, (g.z0 * Math.hypot(a.x - b.x, a.y - b.y)) / Math.max(g.d0, 1)));
       const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-      setView(clampView(z, g.x0 + (cx - g.cx0), g.y0 + (cy - g.cy0)));
-    } else if (pts.current.size === 1 && view.z > 1 && !holding.current) {
+      // zoom about the point between the fingers, and follow them as they move
+      const k = z / g.z0;
+      setView(clampView(z, g.mx - (g.mx - g.x0) * k + (cx - g.cx0), g.my - (g.my - g.y0) * k + (cy - g.cy0)));
+    } else if (pts.current.size === 1 && view.z > 1 && !holding.current && !p.onCrop) {
       setView((v) => clampView(v.z, v.x + dx, v.y + dy));
     }
   };
   const up = (e: React.PointerEvent) => {
+    const was = pts.current.get(e.pointerId);
     pts.current.delete(e.pointerId);
     clearTimeout(holdTimer.current);
     if (holding.current) { holding.current = false; onHoldOriginal(false); }
     if (pts.current.size === 1) startPinch();
     if (pts.current.size === 0) {
       gesture.current = null;
+      setPinching(false);
       const quick = performance.now() - downAt.current < 280;
       if (!moved.current && quick) {
-        if (maxFingers.current === 2) onUndo();
-        else if (maxFingers.current === 3) onRedo();
-        else if (maxFingers.current === 1 && !wasHold.current) {
+        if (maxFingers.current === 2 && !locked) onUndo();
+        else if (maxFingers.current === 3 && !locked) onRedo();
+        else if (maxFingers.current === 1 && locked && !was?.onCrop) {
+          // crop mode: double tap beside the frame toggles 2× zoom; single taps do nothing
+          const now = performance.now();
+          if (now - lastTap.current < 280) { setView((v) => (v.z > 1 ? { z: 1, x: 0, y: 0 } : { z: 2, x: 0, y: 0 })); lastTap.current = 0; } else lastTap.current = now;
+        } else if (maxFingers.current === 1 && !wasHold.current && !locked) {
           // Single tap toggles the editing controls; a second tap within 280 ms makes it a double tap (zoom) instead.
           const now = performance.now();
           if (now - lastTap.current < 280) { clearTimeout(tapTimer.current); setView((v) => (v.z > 1 ? { z: 1, x: 0, y: 0 } : { z: 2, x: 0, y: 0 })); lastTap.current = 0; }
@@ -116,8 +132,8 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
     <div ref={wrap} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()}
       style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden', touchAction: 'none', WebkitTouchCallout: 'none' } as React.CSSProperties}>
       <div ref={canvasHost} style={{ position: 'absolute', left: '50%', top: '50%', width: fitW, height: fitH,
-        transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y - (view.z > 1 ? 0 : lift)}px)) scale(${view.z})`, transition: 'transform .18s', transformOrigin: 'center', imageRendering: view.z > 2 ? 'pixelated' : 'auto' }}>
-        {overlay && <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>{overlay}</div>}
+        transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y - (view.z > 1 ? 0 : lift)}px)) scale(${view.z})`, transition: pinching ? 'none' : 'transform .18s', transformOrigin: 'center', imageRendering: view.z > 2 ? 'pixelated' : 'auto' }}>
+        {overlay && <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>{overlay({ zoom: view.z, pinching })}</div>}
       </div>
       {children}
     </div>
