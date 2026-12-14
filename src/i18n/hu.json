@@ -212,7 +212,7 @@
   "menu.view.compare": "Eredeti mutatása",
   "menu.info": "Fájlinformáció",
   "menu.createPreset": "Preset létrehozása",
-  "menu.copy": "Beállítások másolása",
+  "menu.copy": "Beállítások másolása…",
   "menu.paste": "Beállítások beillesztése",
   "menu.previous": "Előző kép beállításai",
   "menu.resetAll": "Minden visszaállítása",
@@ -230,5 +230,15 @@
   "presets.filter.strong": "Erős",
   "presets.filter.bw": "FF",
   "presets.filter.cool": "Hűvös",
-  "presets.filter.warm": "Meleg"
+  "presets.filter.warm": "Meleg",
+  "copy.title": "Beállítások másolása",
+  "copy.confirm": "Másolás",
+  "copy.select": "Kijelölés",
+  "copy.selectAll": "Mind",
+  "copy.selectChanged": "Csak a módosítottak",
+  "copy.selectNone": "Semmi",
+  "copy.changed": "módosítva",
+  "copy.details": "részletek",
+  "copy.item.wb": "Fehéregyensúly",
+  "copy.note": "Beillesztéskor csak a kijelölt beállítások változnak a másik képen, minden mást meghagy. A választásodat megjegyzi."
 }

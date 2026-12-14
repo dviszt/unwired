@@ -212,7 +212,7 @@
   "menu.view.compare": "Show original",
   "menu.info": "File info",
   "menu.createPreset": "Create preset",
-  "menu.copy": "Copy settings",
+  "menu.copy": "Copy settings…",
   "menu.paste": "Paste settings",
   "menu.previous": "Apply from previous",
   "menu.resetAll": "Reset all",
@@ -230,5 +230,15 @@
   "presets.filter.strong": "Strong",
   "presets.filter.bw": "B&W",
   "presets.filter.cool": "Cool",
-  "presets.filter.warm": "Warm"
+  "presets.filter.warm": "Warm",
+  "copy.title": "Copy settings",
+  "copy.confirm": "Copy",
+  "copy.select": "Select",
+  "copy.selectAll": "All",
+  "copy.selectChanged": "Modified only",
+  "copy.selectNone": "None",
+  "copy.changed": "modified",
+  "copy.details": "details",
+  "copy.item.wb": "White balance",
+  "copy.note": "Pasting changes only the selected settings on the other photo and leaves everything else as it is. Your choice is remembered."
 }

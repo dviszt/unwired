@@ -31,7 +31,12 @@ with sync_playwright() as p:
     # colour mix
     page.click('.ed-tool:has-text("Keverő")'); time.sleep(0.4)
     page.click('[aria-label="Kék"]'); page.focus('#s-hsl_blue_s'); page.keyboard.press('PageDown'); page.keyboard.press('PageDown'); time.sleep(0.8)
-    page.screenshot(path=f'{OUT}/m3-04-mix.png'); page.click('.ed-done')
+    page.screenshot(path=f'{OUT}/m3-04-mix.png'); page.click('.ed-done'); time.sleep(0.5)
+    res['after_mix_scrollTop'] = page.evaluate("document.querySelector('.ed-panel').scrollTop")
+    res['after_mix_tools_visible'] = page.locator('.ed-tool:has-text("Keverő")').is_visible()
+    pb = page.locator('.ed-panel').bounding_box(); bb = page.locator('.ed-bars').bounding_box()
+    res['panel_bottom_vs_bars_top'] = [round(pb['y'] + pb['height']), round(bb['y'])]
+    page.screenshot(path=f'{OUT}/m3-04b-after-mix.png')
     # colour grading wheel
     page.click('.ed-tool:has-text("Színezés")'); time.sleep(0.4)
     w = page.locator('.ed-panel [role=slider][aria-label^="Árnyékok"]').bounding_box()
@@ -59,12 +64,26 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/m3-11-yours.png')
     # ⋯ menu
     page.click('[aria-label="További lehetőségek"]'); time.sleep(0.3); page.screenshot(path=f'{OUT}/m3-12-menu.png')
-    page.click('.menu-item:has-text("Hisztogram")'); page.click('.menu-item:has-text("Beállítások másolása")'); time.sleep(0.3)
+    page.click('.menu-item:has-text("Hisztogram")'); page.keyboard.press('Escape')
+    page.click('[aria-label="Szerkesztés"]'); page.click('.ed-cat:has-text("Effektek")'); page.focus('#s-grain'); page.keyboard.press('PageUp'); page.keyboard.press('PageUp'); time.sleep(0.3)
+    res['grain_before_copy'] = page.get_attribute('#s-grain', 'aria-valuenow')
+    page.click('[aria-label="További lehetőségek"]'); page.click('.menu-item:has-text("Beállítások másolása")'); time.sleep(0.4)
+    page.screenshot(path=f'{OUT}/m3-12b-copy.png')
+    page.click('button:has-text("Kijelölés")'); page.click('.menu-item:has-text("Semmi")')
+    page.click('[aria-label="Effektek: részletek"]'); time.sleep(0.2); page.click('[role=checkbox]:has-text("Szemcse")')
+    page.screenshot(path=f'{OUT}/m3-12c-copy-detail.png'); page.click('[role=dialog] [aria-label="Vissza"]')
+    res['copy_counts'] = page.locator('[role=dialog] button:has-text("/")').all_inner_texts()
+    page.click('[aria-label="Másolás"]'); time.sleep(0.3)
+    contrast_before = None
     page.click('[aria-label="További lehetőségek"]'); page.click('.menu-item:has-text("Minden visszaállítása")'); time.sleep(0.5)
-    page.click('[aria-label="Szerkesztés"]'); page.click('.ed-cat:has-text("Effektek")')
+    page.click('.ed-cat:has-text("Fény")'); page.focus('#s-contrast'); page.keyboard.press('PageUp'); time.sleep(0.3)
+    contrast_before = page.get_attribute('#s-contrast', 'aria-valuenow')
+    page.click('.ed-cat:has-text("Effektek")')
     res['grain_after_reset'] = page.get_attribute('#s-grain', 'aria-valuenow')
     page.click('[aria-label="További lehetőségek"]'); page.click('.menu-item:has-text("Beállítások beillesztése")'); time.sleep(0.5)
     res['grain_after_paste'] = page.get_attribute('#s-grain', 'aria-valuenow')
+    page.click('.ed-cat:has-text("Fény")')
+    res['contrast_kept_after_paste'] = [contrast_before, page.get_attribute('#s-contrast', 'aria-valuenow')]
     page.click('[aria-label="További lehetőségek"]'); page.click('.menu-item:has-text("Fájlinformáció")'); time.sleep(0.4)
     page.screenshot(path=f'{OUT}/m3-13-info.png'); res['info'] = page.inner_text('.sheet').split('\n')[:14]; page.click('.sheet .ed-done')
     page.click('[aria-label="További lehetőségek"]'); page.click('.menu-item:has-text("Súgó")'); time.sleep(0.3); page.screenshot(path=f'{OUT}/m3-14-help.png'); page.click('.sheet .ed-done')

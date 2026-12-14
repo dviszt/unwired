@@ -19,6 +19,7 @@ import { ExportSheet, type ExportRequest } from './ExportSheet';
 import { CurveEditor } from './CurveEditor';
 import { ColorWheel } from './ColorWheel';
 import { PresetsPanel, saveLookAsPreset, type LookState } from './PresetsPanel';
+import { CopySheet, pickSettings, itemChanged } from './CopySheet';
 import { EditorMenu, InfoSheet, HelpSheet, type ViewOptions } from './EditorMenu';
 import { IconBack, IconUndo, IconRedo, IconAuto, IconSun, IconThermo, IconEffects, IconDetail, IconOptics, IconPresets, IconCrop, IconAdjust, IconMask, IconRemove,
   IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconBalance } from './icons';
@@ -65,7 +66,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [active, setActive] = useState<string | null>(null);
   const [chrome, setChrome] = useState(true);
   const [menu, setMenu] = useState(false);
-  const [sheet, setSheet] = useState<'export' | 'info' | 'help' | null>(null);
+  const [sheet, setSheet] = useState<'export' | 'info' | 'help' | 'copy' | null>(null);
   const [userPresetsVersion, setUserPresetsVersion] = useState(0);
   const [exportBusy, setExportBusy] = useState<{ percent: number; phase: 'render' | 'encode' | 'decode' } | null>(null);
   const [exportResult, setExportResult] = useState<{ file: File } | null>(null);
@@ -74,13 +75,16 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const sourceBlob = useRef<Blob | null>(null);
   const thumbTimer = useRef<ReturnType<typeof setTimeout>>();
   const lutCache = useRef<{ asset: string; lut: Lut3D } | null>(null);
-  const barsRef = useRef<HTMLDivElement>(null);
-  const [barsH, setBarsH] = useState(150);
-  useEffect(() => {
-    const el = barsRef.current; if (!el) return;
+  const [barsH, setBarsH] = useState(118);
+  const barsObs = useRef<ResizeObserver | null>(null);
+  // Callback ref: the bars unmount while a sub-panel is open, so observe whichever element is current.
+  const barsRef = useCallback((el: HTMLDivElement | null) => {
+    barsObs.current?.disconnect();
+    if (!el) return;
     const ro = new ResizeObserver(() => setBarsH(el.getBoundingClientRect().height));
-    ro.observe(el); return () => ro.disconnect();
+    ro.observe(el); barsObs.current = ro;
   }, []);
+  useEffect(() => () => barsObs.current?.disconnect(), []);
   useEffect(() => { lsSet(LS.view, { histogram: view.histogram, clipping: view.clipping }); }, [view.histogram, view.clipping]);
 
   const layer = project?.compositions[0].layers.find((l) => l.type === 'image');
@@ -91,7 +95,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const look: LookState = useMemo(() => ({ params, curve: data.curve }), [params, data.curve]);
   const aspect = asset?.width && asset?.height ? asset.width / asset.height : 1.5;
   const budget = budgetFor(caps?.tier ?? 'mid');
-  const clip = useMemo(() => lsGet<LookState>(LS.clip), [menu]); // eslint-disable-line react-hooks/exhaustive-deps
+  const clip = useMemo(() => lsGet<{ params: Partial<BasicParams>; curve?: Curve | null; hasCurve?: boolean }>(LS.clip), [menu]); // eslint-disable-line react-hooks/exhaustive-deps
   const prev = useMemo(() => lsGet<LookState & { project: string }>(LS.prev), []);
 
   const onCanvas = useCallback((canvas: HTMLCanvasElement) => {
@@ -226,8 +230,14 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       case 'info': setSheet('info'); break;
       case 'help': setSheet('help'); break;
       case 'preset': void createPreset(); break;
-      case 'copy': lsSet(LS.clip, look); showToast(t('menu.copied')); break;
-      case 'paste': if (clip) { applyLook(clip, 'paste'); showToast(t('menu.pasted')); } break;
+      case 'copy': setSheet('copy'); break;
+      case 'paste':
+        if (clip) {
+          if (clip.hasCurve === undefined) applyLook(clip as LookState, 'paste'); // older clipboard: a full look
+          else setLook(clip.params, clip.hasCurve ? { curve: clip.curve && !isIdentityCurve(clip.curve) ? clip.curve : undefined } : {}, 'paste');
+          showToast(t('menu.pasted'));
+        }
+        break;
       case 'previous': if (prev) { applyLook(prev, 'previous'); showToast(t('menu.previousApplied')); } break;
       case 'reset': setLook({ ...DEFAULTS }, { curve: undefined, lut: undefined }, 'reset'); break;
     }
@@ -269,10 +279,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     </div>
   );
 
-  let panelH = 236;
+  let panelH = 212;
   let body: JSX.Element;
   if (mode === 'presets') {
-    panelH = 340;
+    panelH = 320;
     body = <PresetsPanel renderer={rendererReady} current={look} userVersion={userPresetsVersion} lut={data.lut ? { name: data.lut.name, amount: data.lut.amount } : undefined}
       onApply={(l, label, gk) => setLook(l.params, { curve: l.curve }, label, gk)} onEnd={endGesture}
       onImportLut={(f) => void importLut(f)} onLutAmount={(v) => data.lut && setLook({}, { lut: { ...data.lut, amount: v } }, 'lut.amount', 'lut.amount')}
@@ -327,7 +337,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       </>}
     </>;
   } else {
-    panelH = cat === 'light' || cat === 'color' ? 262 : 236;
+    panelH = cat === 'light' || cat === 'color' ? 240 : 212;
     const tools = cat === 'light' ? (
       <div className="ed-tools" style={{ justifyContent: 'flex-end', ...fadeOut }}>
         <button className="ed-tool" onClick={() => openSub('curve')} aria-pressed={!isIdentityCurve(data.curve)}><IconCurve />{t('develop.sub.curve')}</button>
@@ -337,7 +347,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         <button className="ed-tool" aria-pressed={params.bw > 0.5} onClick={() => setLook({ bw: params.bw > 0.5 ? 0 : 1 }, {}, 'basic.bw')}>{t('develop.bwShort')}</button>
         <span style={{ flex: 1 }} />
         <button className="ed-tool" onClick={() => openSub('grading')} aria-pressed={isChanged(params, PARAM_KEYS.filter((k) => k.startsWith('grade')))}><IconGrading />{t('develop.sub.grading')}</button>
-        <button className="ed-tool" onClick={() => openSub('mix')} aria-pressed={isChanged(params, PARAM_KEYS.filter((k) => k.startsWith('hsl_')))}><IconMix width={20} height={20} />{t('develop.sub.mixerShort')}</button>
+        <button className="ed-tool" onClick={() => openSub('mix')} aria-pressed={isChanged(params, PARAM_KEYS.filter((k) => k.startsWith('hsl_')))}><IconMix width={18} height={18} />{t('develop.sub.mixerShort')}</button>
       </div>
     ) : null;
     body = <>{tools}{CAT_KEYS[cat].map((k) => slider(k))}</>;
@@ -383,7 +393,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         <button className="icon-btn" aria-label={t('menu.title')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><IconMoreV /></button>
       </header>
 
-      <div className={'ed-panel' + (active ? ' focus' : '')} style={{ bottom: barsSpace, height: panelH, zIndex: 2, transition: 'opacity .18s', opacity: hideAll ? 0 : 1, pointerEvents: hideAll ? 'none' : undefined }}>
+      <div key={`${mode}-${cat}-${sub ?? ''}`} className={'ed-panel' + (active ? ' focus' : '')} style={{ bottom: barsSpace, height: panelH, zIndex: 2, transition: 'opacity .18s', opacity: hideAll ? 0 : 1, pointerEvents: hideAll ? 'none' : undefined }}>
         {body}
       </div>
 
@@ -415,6 +425,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       {sheet === 'export' && <ExportSheet name={project.name} busy={exportBusy} result={exportResult} onStart={startExport} onClose={() => setSheet(null)} />}
       {sheet === 'info' && asset && <InfoSheet name={project.name} file={asset.name} mime={asset.mime} raw={!!isRaw} width={asset.width} height={asset.height} size={asset.size} created={project.created} onClose={() => setSheet(null)} />}
       {sheet === 'help' && <HelpSheet onClose={() => setSheet(null)} />}
+      {sheet === 'copy' && <CopySheet isChanged={(i) => itemChanged(i, params, !isIdentityCurve(data.curve))} onCancel={() => setSheet(null)}
+        onCopy={(items) => { lsSet(LS.clip, pickSettings(items, params, data.curve)); setSheet(null); showToast(t('menu.copied')); }} />}
     </div>
   );
 }

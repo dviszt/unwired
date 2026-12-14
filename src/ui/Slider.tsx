@@ -97,10 +97,10 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
   const shown = min < 0 ? formatSigned(t.lang, value, digits) : new Intl.NumberFormat(t.lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
   const lo = Math.min(zeroPct, valPct), hi = Math.max(zeroPct, valPct);
   const changed = value !== defaultValue;
-  const gap = 15; // px of track left free around the round thumb
+  const gap = 14; // px of track left free around the round thumb
   const trackBg = trackCss ?? (track === 'neutral' ? '#4A4E56' : TRACKS[track]);
   const seg = (side: 'l' | 'r') => (
-    <div style={{ position: 'absolute', left: 0, right: 0, top: 19, height: 2, background: trackBg, opacity: track === 'neutral' && !trackCss ? 1 : 0.9,
+    <div style={{ position: 'absolute', left: 0, right: 0, top: 17, height: 2, background: trackBg, opacity: track === 'neutral' && !trackCss ? 1 : 0.9,
       clipPath: side === 'l' ? `inset(0 calc(${100 - valPct}% + ${gap}px) 0 0)` : `inset(0 0 0 calc(${valPct}% + ${gap}px))` }} />
   );
   return (
@@ -117,11 +117,11 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
       </div>
       <div ref={trackRef} id={id} role="slider" tabIndex={0} aria-labelledby={`${id}-l`} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={shown}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => finish(drag.current?.axis === 'x')} onKeyDown={onKey}
-        style={{ position: 'relative', height: 40, touchAction: 'pan-y', cursor: 'ew-resize' }}>
+        style={{ position: 'relative', height: 36, touchAction: 'pan-y', cursor: 'ew-resize' }}>
         {seg('l')}{seg('r')}
-        {track === 'neutral' && !trackCss && changed && <div style={{ position: 'absolute', left: `${lo}%`, width: `${hi - lo}%`, top: 19, height: 2, background: 'var(--bone)',
+        {track === 'neutral' && !trackCss && changed && <div style={{ position: 'absolute', left: `${lo}%`, width: `${hi - lo}%`, top: 17, height: 2, background: 'var(--bone)',
           clipPath: valPct > zeroPct ? `inset(0 ${gap}px 0 0)` : `inset(0 0 0 ${gap}px)` }} />}
-        <div style={{ position: 'absolute', left: `${valPct}%`, top: 8, width: 24, height: 24, marginLeft: -12, borderRadius: '50%', boxShadow: `inset 0 0 0 2px ${changed ? 'var(--volt)' : 'var(--bone)'}` }} />
+        <div style={{ position: 'absolute', left: `${valPct}%`, top: 7, width: 22, height: 22, marginLeft: -11, borderRadius: '50%', boxShadow: `inset 0 0 0 2px ${changed ? 'var(--volt)' : 'var(--bone)'}` }} />
       </div>
     </div>
   );
