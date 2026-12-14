@@ -7,10 +7,10 @@ import type { DeviceCaps } from '../util/caps';
 import { IconBack } from './icons';
 
 export const SPLASH_KEY = 'unwired.splash';
-export const VERSION = '0.1.0 (M1)';
+export const VERSION = '0.2.0 (M2)';
 const LICENSES: [string, string][] = [
   ['React', 'MIT'], ['Zustand', 'MIT'], ['Workbox', 'MIT'], ['Vite', 'MIT'],
-  ['Inter', 'SIL OFL 1.1'], ['Unbounded', 'SIL OFL 1.1'], ['JetBrains Mono', 'SIL OFL 1.1']
+  ['Inter', 'SIL OFL 1.1'], ['Unbounded', 'SIL OFL 1.1'], ['JetBrains Mono', 'SIL OFL 1.1'], ['libraw-wasm', 'ISC'], ['LibRaw', 'LGPL 2.1 / CDDL 1.0']
 ];
 
 export function Settings({ caps }: { caps: DeviceCaps | null }) {

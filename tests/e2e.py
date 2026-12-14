@@ -69,10 +69,10 @@ with sync_playwright() as p:
     res['fine_drag_values'] = vals
     # single tap on the photo hides the controls, a second tap brings them back
     pv = page.locator('canvas[aria-hidden=true]').bounding_box()
-    page.mouse.click(pv['x'] + pv['width'] / 2, pv['y'] + 40); time.sleep(0.6)
+    page.mouse.click(pv['x'] + pv['width'] / 2, pv['y'] + 40); time.sleep(1.2)
     res['tap_hides_header'] = page.evaluate("getComputedStyle(document.querySelector('header')).opacity")
     page.screenshot(path=f'{OUT}/03d-hidden.png')
-    page.mouse.click(pv['x'] + pv['width'] / 2, pv['y'] + 40); time.sleep(0.6)
+    page.mouse.click(pv['x'] + pv['width'] / 2, pv['y'] + 40); time.sleep(1.2)
     res['tap_shows_header'] = page.evaluate("getComputedStyle(document.querySelector('header')).opacity")
     # long press shows the original
     pv = page.locator('canvas[aria-hidden=true]').bounding_box()

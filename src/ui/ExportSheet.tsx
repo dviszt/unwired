@@ -6,7 +6,7 @@ import { Slider } from './Slider';
 export interface ExportRequest { format: ExportFormat; maxSide: number; quality: number; }
 interface Props {
   name: string;
-  busy: { percent: number; phase: 'render' | 'encode' } | null;
+  busy: { percent: number; phase: 'render' | 'encode' | 'decode' } | null;
   result: { file: File } | null;
   onStart: (r: ExportRequest) => void;
   onClose: () => void;
@@ -50,7 +50,7 @@ export function ExportSheet({ name, busy, result, onStart, onClose }: Props) {
             </div>
           ) : (
             <button className="btn btn-primary btn-block" disabled={!!busy} onClick={() => onStart({ format, maxSide: size, quality: quality / 100 })}>
-              {busy ? (busy.phase === 'encode' ? t('export.encoding') : t('export.rendering', { percent: busy.percent })) : t('export.start')}
+              {busy ? (busy.phase === 'decode' ? t('export.decoding') : busy.phase === 'encode' ? t('export.encoding') : t('export.rendering', { percent: busy.percent })) : t('export.start')}
             </button>
           )}
         </div>

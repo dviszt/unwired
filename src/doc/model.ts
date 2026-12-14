@@ -1,7 +1,7 @@
 // UnWired project document. See "5. Projektformátum és adatmodell" in the development docs.
 export const SCHEMA_VERSION = 1;
 
-export type AssetKind = 'photo' | 'video' | 'audio' | 'lut' | 'font';
+export type AssetKind = 'photo' | 'raw' | 'video' | 'audio' | 'lut' | 'font';
 export interface Asset {
   id: string;
   kind: AssetKind;
@@ -19,23 +19,12 @@ export interface Keyframe { t: number; value: number; easing: Easing; bezier?: [
 export type Param = number | Keyframe[];
 
 export type EffectType = 'basic';
-export interface BasicParams {
-  exposure: number;     // EV, -5 … +5
-  contrast: number;     // -100 … +100
-  highlights: number;
-  shadows: number;
-  whites: number;
-  blacks: number;
-  temperature: number;  // relative for non-RAW, -100 … +100
-  tint: number;
-  vibrance: number;
-  saturation: number;
-}
-export const BASIC_DEFAULTS: BasicParams = {
-  exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
-  temperature: 0, tint: 0, vibrance: 0, saturation: 0
-};
-export interface Effect { id: string; type: EffectType; enabled: boolean; params: Record<string, Param>; }
+import { DEFAULTS, PARAM_KEYS, type DevelopParams, type Curve } from './params';
+export type BasicParams = DevelopParams;
+export const BASIC_DEFAULTS: BasicParams = DEFAULTS;
+/** Non-numeric develop data: the tone curve and an optional 3D LUT (an asset of the project). */
+export interface EffectData { curve?: Curve; lut?: { asset: string; amount: number; name: string }; }
+export interface Effect { id: string; type: EffectType; enabled: boolean; params: Record<string, Param>; data?: EffectData; }
 
 export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'softLight' | 'add' | 'difference' | 'color' | 'luminosity';
 export interface Transform { x: number; y: number; scale: number; rotation: number; }
@@ -150,6 +139,9 @@ export function basicParamsOf(layer: Layer, t = 0): BasicParams {
   const eff = layer.effects.find((e) => e.type === 'basic' && e.enabled);
   const out = { ...BASIC_DEFAULTS };
   if (!eff) return out;
-  for (const k of Object.keys(out) as (keyof BasicParams)[]) out[k] = evalParam(eff.params[k], t, BASIC_DEFAULTS[k]);
+  for (const k of PARAM_KEYS) out[k] = evalParam(eff.params[k], t, BASIC_DEFAULTS[k]);
   return out;
+}
+export function basicDataOf(layer: Layer): EffectData {
+  return layer.effects.find((e) => e.type === 'basic' && e.enabled)?.data ?? {};
 }

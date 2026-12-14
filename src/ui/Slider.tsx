@@ -7,11 +7,12 @@
 import { useRef, useState } from 'react';
 import { formatSigned, useT } from '../i18n';
 
-export type Track = 'neutral' | 'temp' | 'tint' | 'sat';
+export type Track = 'neutral' | 'temp' | 'tint' | 'sat' | 'hue';
 const TRACKS: Record<Exclude<Track, 'neutral'>, string> = {
   temp: 'linear-gradient(90deg, #3D7BFF, #9AA6B8 50%, #FFB23D)',
   tint: 'linear-gradient(90deg, #39C46A, #9AA6B8 50%, #E04DD0)',
-  sat: 'linear-gradient(90deg, #8A8D93, #FF5A3C 40%, #FFD23D 60%, #3DC3FF 80%, #B14DFF)'
+  sat: 'linear-gradient(90deg, #8A8D93, #FF5A3C 40%, #FFD23D 60%, #3DC3FF 80%, #B14DFF)',
+  hue: 'linear-gradient(90deg, #FF3B3B, #FFD23D 17%, #3BFF5A 33%, #3BFFF5 50%, #3B5AFF 67%, #E03BFF 83%, #FF3B3B)'
 };
 
 interface Props {
@@ -24,13 +25,14 @@ interface Props {
   digits?: number;
   defaultValue?: number;
   track?: Track;
+  trackCss?: string; // custom gradient, e.g. for a colour band
   hidden?: boolean;
   onChange: (v: number) => void;
   onEnd: () => void;
   onActive?: (active: boolean) => void;
 }
 
-export function Slider({ id, label, value, min, max, step = 1, digits = 0, defaultValue = 0, track = 'neutral', hidden, onChange, onEnd, onActive }: Props) {
+export function Slider({ id, label, value, min, max, step = 1, digits = 0, defaultValue = 0, track = 'neutral', trackCss, hidden, onChange, onEnd, onActive }: Props) {
   const t = useT();
   const trackRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; lastX: number; v: number; axis: 'x' | 'y' | null } | null>(null);
@@ -92,7 +94,7 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
     if (Number.isFinite(n)) { onChange(clamp(n)); onEnd(); }
   };
 
-  const shown = formatSigned(t.lang, value, digits);
+  const shown = min < 0 ? formatSigned(t.lang, value, digits) : new Intl.NumberFormat(t.lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
   const lo = Math.min(zeroPct, valPct), hi = Math.max(zeroPct, valPct);
   const changed = value !== defaultValue;
   return (
@@ -111,8 +113,8 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
       <div ref={trackRef} id={id} role="slider" tabIndex={0} aria-labelledby={`${id}-l`} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={shown}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => finish(drag.current?.axis === 'x')} onKeyDown={onKey}
         style={{ position: 'relative', height: 36, touchAction: 'pan-y', cursor: 'ew-resize' }}>
-        <div style={{ position: 'absolute', left: 0, right: 0, top: 17, height: 2, borderRadius: 1, background: track === 'neutral' ? '#3A3E46' : TRACKS[track], opacity: track === 'neutral' ? 1 : 0.85 }} />
-        {track === 'neutral' && <div style={{ position: 'absolute', left: `${lo}%`, width: `${hi - lo}%`, top: 17, height: 2, background: 'var(--bone)' }} />}
+        <div style={{ position: 'absolute', left: 0, right: 0, top: 17, height: 2, borderRadius: 1, background: trackCss ?? (track === 'neutral' ? '#3A3E46' : TRACKS[track]), opacity: track === 'neutral' && !trackCss ? 1 : 0.85 }} />
+        {track === 'neutral' && !trackCss && <div style={{ position: 'absolute', left: `${lo}%`, width: `${hi - lo}%`, top: 17, height: 2, background: 'var(--bone)' }} />}
         <div style={{ position: 'absolute', left: `${zeroPct}%`, top: 13, width: 1, height: 10, background: '#5A5F68' }} />
         <div style={{ position: 'absolute', left: `${valPct}%`, top: 8, width: 20, height: 20, marginLeft: -10, borderRadius: 4, background: 'var(--surface-1)', boxShadow: `inset 0 0 0 2px ${changed ? 'var(--volt)' : 'var(--bone)'}` }} />
       </div>

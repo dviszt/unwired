@@ -152,3 +152,11 @@ export async function sha256(blob: Blob): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+// User presets live in one JSON file outside the projects.
+export async function readUserPresets<T>(): Promise<T[]> {
+  const b = await be().read('presets/user.json');
+  if (!b) return [];
+  try { const v = JSON.parse(await b.text()); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+export async function saveUserPresets<T>(list: T[]): Promise<void> { await be().write('presets/user.json', JSON.stringify(list)); }

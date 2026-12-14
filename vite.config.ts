@@ -13,7 +13,7 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.ts',
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,json}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,json,wasm}'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024
       },
       includeAssets: ['icons/*.svg', 'icons/*.png', 'fonts/*.woff2'],
@@ -43,6 +43,8 @@ export default defineConfig({
     })
   ],
   worker: { format: 'es' },
+  optimizeDeps: { exclude: ['libraw-wasm'] },
+  assetsInclude: ['**/*.wasm'],
   build: { target: 'es2022', sourcemap: false },
   test: { environment: 'node', include: ['tests/**/*.test.ts'] }
 });

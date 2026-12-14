@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { History } from './history';
-import { BASIC_DEFAULTS, newPhotoProject, uid, type Asset, type BasicParams, type Project } from '../doc/model';
+import { BASIC_DEFAULTS, newPhotoProject, uid, type Asset, type BasicParams, type Project, type EffectData } from '../doc/model';
+import { isRawFile, rawInfo, extOf } from '../io/raw';
 import * as storage from '../io/storage';
 import { logError } from '../util/log';
 
@@ -23,6 +24,8 @@ interface AppState {
   setBasic: (key: keyof BasicParams, value: number, gestureKey?: string) => void;
   resetBasic: (keys?: (keyof BasicParams)[]) => void;
   setBasicAll: (p: Partial<BasicParams>, label: string) => void;
+  setLook: (p: Partial<BasicParams>, data: Partial<EffectData>, label: string, gestureKey?: string) => void;
+  addAsset: (asset: Asset, blob: Blob) => Promise<void>;
   endGesture: () => void;
   undo: () => void;
   redo: () => void;
@@ -55,14 +58,16 @@ export const useApp = create<AppState>((set, get) => {
     saveTimer = setTimeout(() => { void get().flush(); }, wait);
   };
 
-  const updateBasic = (p: Project, fn: (b: Record<string, number | unknown>) => void): Project => {
+  const updateBasic = (p: Project, fn: (b: Record<string, number | unknown>) => void, dataPatch?: Partial<EffectData>): Project => {
     const comp = p.compositions[0];
     const layer = comp.layers.find((l) => l.type === 'image') ?? comp.layers[0];
     const effects = layer.effects.map((e) => {
       if (e.type !== 'basic') return e;
       const params = { ...e.params } as Record<string, any>;
       fn(params);
-      return { ...e, params };
+      const data = dataPatch ? { ...(e.data ?? {}), ...dataPatch } : e.data;
+      if (data) for (const k of Object.keys(data) as (keyof EffectData)[]) if (data[k] === undefined) delete data[k];
+      return { ...e, params, data };
     });
     const layers = comp.layers.map((l) => (l === layer ? { ...l, effects } : l));
     return { ...p, compositions: [{ ...comp, layers }, ...p.compositions.slice(1)] };
@@ -87,11 +92,18 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     importPhoto: async (file) => {
-      const bmp = await createImageBitmap(file);
-      const width = bmp.width, height = bmp.height;
-      bmp.close();
-      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-      const asset: Asset = { id: uid('a'), kind: 'photo', path: '', name: file.name, mime: file.type, hash: await storage.sha256(file), size: file.size, width, height };
+      const raw = isRawFile(file);
+      let width: number, height: number;
+      if (raw) {
+        const info = await rawInfo(file);
+        width = info.width; height = info.height;
+      } else {
+        const bmp = await createImageBitmap(file);
+        width = bmp.width; height = bmp.height;
+        bmp.close();
+      }
+      const ext = extOf(file.name).replace(/[^a-z0-9]/g, '') || 'jpg';
+      const asset: Asset = { id: uid('a'), kind: raw ? 'raw' : 'photo', path: '', name: file.name, mime: file.type || (raw ? 'image/x-raw' : 'image/jpeg'), hash: await storage.sha256(file), size: file.size, width, height };
       asset.path = `assets/${asset.id}.${ext}`;
       const name = file.name.replace(/\.[^.]+$/, '') || 'Photo';
       const project = newPhotoProject(name, asset);
@@ -119,6 +131,17 @@ export const useApp = create<AppState>((set, get) => {
     setBasicAll: (vals, label) => {
       const p = get().project; if (!p) return;
       commit(updateBasic(p, (b) => { Object.assign(b, vals); }), label);
+      history?.seal();
+    },
+    setLook: (vals, data, label, gestureKey) => {
+      const p = get().project; if (!p) return;
+      commit(updateBasic(p, (b) => { Object.assign(b, vals); }, data), label, gestureKey);
+      if (!gestureKey) history?.seal();
+    },
+    addAsset: async (asset, blob) => {
+      const p = get().project; if (!p) return;
+      await storage.writeAsset(p.id, asset.path, blob);
+      commit({ ...p, assets: [...p.assets, asset] }, 'asset.add');
       history?.seal();
     },
     endGesture: () => history?.seal(),

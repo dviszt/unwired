@@ -20,3 +20,4 @@ export const IconEffects = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><re
 export const IconDetail = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M12 4 20 19H4z" /></svg>;
 export const IconOptics = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /></svg>;
 export const IconMask = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="12" cy="12" r="8" strokeDasharray="3 3" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" /></svg>;
+export const IconPresets = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="8" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /><rect x="13" y="13" width="8" height="8" rx="1.5" /></svg>;

@@ -1,16 +1,26 @@
 import type { BasicParams } from '../doc/model';
+import type { Curve, Lut3D } from '../doc/params';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp';
 export interface RenderOpts { original: boolean; clipping: boolean; }
-export interface Caps { renderer: 'webgl2'; maxTexture: number; gpu: string; }
+export interface Caps { renderer: 'webgl2'; maxTexture: number; gpu: string; floatTargets: boolean; }
+export interface Look { params: BasicParams; curve?: Curve; }
+
+/** A decoded RAW frame: 16-bit linear RGB, 3 values per pixel. */
+export interface RawFrame { width: number; height: number; data: Uint16Array; }
+export type Source = { kind: 'bitmap'; bitmap: ImageBitmap; origW: number; origH: number } | { kind: 'raw'; frame: RawFrame; origW: number; origH: number };
 
 export type ToWorker =
   | { type: 'init'; canvas: OffscreenCanvas }
-  | { type: 'load'; bitmap: ImageBitmap; width: number; height: number }
-  | { type: 'render'; params: BasicParams; opts: RenderOpts }
-  | { type: 'thumb'; size: number; reqId: number }
-  | { type: 'export'; reqId: number; source: Blob; params: BasicParams; maxSide: number; format: ExportFormat; quality: number }
+  | { type: 'load'; source: Source }
+  | { type: 'render'; look: Look; opts: RenderOpts }
+  | { type: 'lut'; lut: Lut3D | null; amount: number }
+  | { type: 'thumb'; size: number; reqId: number; look?: Look }
+  | { type: 'stats'; reqId: number }
+  | { type: 'export'; reqId: number; source: { kind: 'blob'; blob: Blob } | { kind: 'raw'; frame: RawFrame }; look: Look; maxSide: number; format: ExportFormat; quality: number }
   | { type: 'release' };
+
+export interface ImageStats { meanL: number; contrast: number; sat: number; warmth: number; green: number; sky: number; skin: number; lowKey: number; highKey: number; }
 
 export type FromWorker =
   | { type: 'ready'; caps: Caps }
@@ -18,5 +28,6 @@ export type FromWorker =
   | { type: 'rendered'; ms: number }
   | { type: 'histogram'; r: Uint32Array; g: Uint32Array; b: Uint32Array; l: Uint32Array }
   | { type: 'thumb'; reqId: number; blob: Blob }
+  | { type: 'stats'; reqId: number; stats: ImageStats }
   | { type: 'progress'; reqId: number; done: number; total: number }
   | { type: 'exported'; reqId: number; blob: Blob; width: number; height: number; ms: number };

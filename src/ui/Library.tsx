@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp, PHOTO_TYPES } from '../commands/store';
+import { isRawFile, RAW_EXTENSIONS } from '../io/raw';
 import { useT, formatDate } from '../i18n';
 import * as storage from '../io/storage';
 import { logError } from '../util/log';
@@ -29,7 +30,7 @@ export function Library({ refreshKey }: { refreshKey: number }) {
     setBusy(true);
     let lastId: string | null = null;
     for (const f of Array.from(files)) {
-      if (!PHOTO_TYPES.includes(f.type)) { showToast(t('error.unsupportedFile', { name: f.name, type: f.type || f.name.split('.').pop() || '?' })); continue; }
+      if (!PHOTO_TYPES.includes(f.type) && !isRawFile(f)) { showToast(t('error.unsupportedFile', { name: f.name, type: f.type || f.name.split('.').pop() || '?' })); continue; }
       try { lastId = await importPhoto(f); } catch (err) { logError('import', err); showToast(t('error.generic')); }
     }
     setBusy(false);
@@ -86,7 +87,7 @@ export function Library({ refreshKey }: { refreshKey: number }) {
 
       <div style={{ padding: '12px 20px 20px' }}>
         <button className="btn btn-primary btn-block" disabled={busy} onClick={() => input.current?.click()}><IconPlus width={20} height={20} />{t('library.import')}</button>
-        <input ref={input} type="file" accept={PHOTO_TYPES.join(',')} multiple hidden onChange={(e) => void onFiles(e.target.files)} />
+        <input ref={input} type="file" accept={[...PHOTO_TYPES, ...RAW_EXTENSIONS.map((e) => '.' + e)].join(',')} multiple hidden onChange={(e) => void onFiles(e.target.files)} />
       </div>
     </div>
   );

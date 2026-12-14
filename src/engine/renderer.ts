@@ -1,7 +1,7 @@
 // Main-thread handle for the render worker.
 import RenderWorker from './render.worker?worker';
-import type { Caps, FromWorker, RenderOpts, ExportFormat } from './protocol';
-import type { BasicParams } from '../doc/model';
+import type { Caps, FromWorker, RenderOpts, ExportFormat, Look, RawFrame, ImageStats } from './protocol';
+import type { Lut3D } from '../doc/params';
 
 type Hist = { r: Uint32Array; g: Uint32Array; b: Uint32Array; l: Uint32Array };
 
@@ -36,6 +36,7 @@ export class Renderer {
       case 'rendered': this.onRendered?.(m.ms); break;
       case 'progress': this.pending.get(m.reqId)?.onProgress?.(m.done, m.total); break;
       case 'thumb': this.settle(m.reqId, m.blob); break;
+      case 'stats': this.settle(m.reqId, m.stats); break;
       case 'exported': this.settle(m.reqId, m); break;
       case 'error':
         if (m.reqId !== undefined && this.pending.has(m.reqId)) { this.pending.get(m.reqId)!.reject(new Error(m.message)); this.pending.delete(m.reqId); }
@@ -44,22 +45,23 @@ export class Renderer {
     }
   }
   private settle(id: number, v: unknown) { this.pending.get(id)?.resolve(v); this.pending.delete(id); }
-
-  load(bitmap: ImageBitmap) { this.worker.postMessage({ type: 'load', bitmap, width: bitmap.width, height: bitmap.height }, [bitmap]); }
-  render(params: BasicParams, opts: RenderOpts) { this.worker.postMessage({ type: 'render', params, opts }); }
-
-  thumb(size = 512): Promise<Blob> {
+  private request<T>(msg: Record<string, unknown>, transfer: Transferable[] = [], onProgress?: (d: number, t: number) => void): Promise<T> {
     const reqId = ++this.reqId;
-    return new Promise((resolve, reject) => { this.pending.set(reqId, { resolve, reject }); this.worker.postMessage({ type: 'thumb', size, reqId }); });
+    return new Promise((resolve, reject) => { this.pending.set(reqId, { resolve, reject, onProgress }); this.worker.postMessage({ ...msg, reqId }, transfer); });
   }
 
-  export(source: Blob, params: BasicParams, maxSide: number, format: ExportFormat, quality: number, onProgress?: (d: number, t: number) => void)
-    : Promise<{ blob: Blob; width: number; height: number; ms: number }> {
-    const reqId = ++this.reqId;
-    return new Promise((resolve, reject) => {
-      this.pending.set(reqId, { resolve, reject, onProgress });
-      this.worker.postMessage({ type: 'export', reqId, source, params, maxSide, format, quality });
-    });
+  loadBitmap(bitmap: ImageBitmap, origW: number, origH: number) { this.worker.postMessage({ type: 'load', source: { kind: 'bitmap', bitmap, origW, origH } }, [bitmap]); }
+  loadRaw(frame: RawFrame, origW: number, origH: number) { this.worker.postMessage({ type: 'load', source: { kind: 'raw', frame, origW, origH } }, [frame.data.buffer]); }
+  render(look: Look, opts: RenderOpts) { this.worker.postMessage({ type: 'render', look, opts }); }
+  setLut(lut: Lut3D | null, amount: number) { this.worker.postMessage({ type: 'lut', lut, amount }); }
+  thumb(size = 512, look?: Look): Promise<Blob> { return this.request({ type: 'thumb', size, look }); }
+  stats(): Promise<ImageStats> { return this.request({ type: 'stats' }); }
+
+  exportBlob(blob: Blob, look: Look, maxSide: number, format: ExportFormat, quality: number, onProgress?: (d: number, t: number) => void) {
+    return this.request<{ blob: Blob; width: number; height: number; ms: number }>({ type: 'export', source: { kind: 'blob', blob }, look, maxSide, format, quality }, [], onProgress);
+  }
+  exportRaw(frame: RawFrame, look: Look, maxSide: number, format: ExportFormat, quality: number, onProgress?: (d: number, t: number) => void) {
+    return this.request<{ blob: Blob; width: number; height: number; ms: number }>({ type: 'export', source: { kind: 'raw', frame }, look, maxSide, format, quality }, [frame.data.buffer], onProgress);
   }
 
   dispose() { this.worker.terminate(); }
