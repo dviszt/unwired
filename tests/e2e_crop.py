@@ -48,10 +48,11 @@ with sync_playwright() as p:
     # reset, rotate 90 → red marker moves to the top-right
     page.click('[aria-label="Vágás és forgatás"]'); page.click('[aria-label="Vágás visszaállítása"]'); page.click('[aria-label="Forgatás 90°-kal"]'); time.sleep(1)
     page.screenshot(path=f'{OUT}/c-06-rot.png')
+    page.click('[aria-label="Vágás elfogadása"]'); time.sleep(0.5)
     im = export(page, 'c-rot'); res['rot_export'] = [im.size, color(im, 0.93, 0.07), color(im, 0.07, 0.93)]
-    page.click('[aria-label="Vízszintes tükrözés"]'); time.sleep(0.5)
+    page.click('[aria-label="Vágás és forgatás"]'); page.click('[aria-label="Vízszintes tükrözés"]'); page.click('[aria-label="Vágás elfogadása"]'); time.sleep(0.5)
     im = export(page, 'c-rotflip'); res['rotflip_export'] = [im.size, color(im, 0.07, 0.07), color(im, 0.93, 0.93)]
-    page.click('[aria-label="Visszavonás"]'); page.click('[aria-label="Visszavonás"]'); time.sleep(0.6)
+    page.click('[aria-label="Visszavonás"]'); page.click('[aria-label="Visszavonás"]'); page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.6)
     res['undo_angle'] = page.get_attribute('#s-angle', 'aria-valuenow')
     page.click('[aria-label="Szerkesztés"]'); page.click('[aria-label="Vissza"]'); page.wait_for_selector('text=Importálás a galériából', timeout=15000); time.sleep(1.5)
     page.screenshot(path=f'{OUT}/c-07-library.png')
