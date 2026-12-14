@@ -5,9 +5,18 @@
 //   3. finish    – noise reduction, sharpening, texture, clarity, dehaze, vignette, grain, output encoding, clipping view.
 // Coordinates: every pass maps gl_FragCoord to image pixels with y pointing down, so tiles and previews share the maths.
 import { PARAM_KEYS } from '../doc/params';
+import { LOCAL_KEYS, MAX_MASKS } from '../doc/masks';
 
 export const PARAM_COUNT = PARAM_KEYS.length;
-const defines = PARAM_KEYS.map((k, i) => `#define P_${k} P[${i}]`).join('\n');
+export const PARAM_VEC4 = Math.ceil(PARAM_COUNT / 4);
+// Parameters travel as a vec4 array (a float array would take one uniform vector per float on many GPUs).
+// Parameters that masks can change locally read their value plus the masks' contribution at this pixel (LX).
+const SW = ['x', 'y', 'z', 'w'];
+const defines = PARAM_KEYS.map((k, i) => {
+  const g = `P4[${i >> 2}].${SW[i & 3]}`, j = (LOCAL_KEYS as readonly string[]).indexOf(k);
+  if (j < 0) return `#define P_${k} ${g}`;
+  return k === 'noise' ? `#define P_${k} max(0.0, ${g} + LX[${j}])` : `#define P_${k} (${g} + LX[${j}])`;
+}).join('\n');
 
 export const VERT = `#version 300 es
 in vec2 aPos;
@@ -16,7 +25,9 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
 const COMMON = `
 precision highp float;
 precision highp sampler3D;
-uniform float P[${PARAM_COUNT}];
+uniform vec4 P4[${PARAM_VEC4}];
+float LX[${LOCAL_KEYS.length}];  // local adjustments at this pixel, filled by computeLocal()
+float MV[${MAX_MASKS}];  // each mask's value at this pixel
 ${defines}
 uniform vec4 uTile;   // x, y, w, h of this render target in image pixels (current resolution)
 uniform vec2 uFull;   // full image size at the current resolution
@@ -89,8 +100,73 @@ void bandWeights(float h, out float w[8]) {
   }
 }
 
+
+// ---- masks: data texture rows (one per mask): [count, invert, amount, -] [15 local values in 4 texels] then per component
+//      [kind, op, brush layer, -] [a] [b]; kinds 1 linear, 2 radial, 3 brush, 4 luminance range, 5 colour range.
+uniform highp sampler2D uMaskData;
+uniform int uMaskCount;
+uniform highp sampler2DArray uBrush;
+vec3 rgb2hsv(vec3 c) {
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn, h = 0.0;
+  if (d > 1e-5) {
+    if (mx == c.r) h = mod((c.g - c.b) / d, 6.0); else if (mx == c.g) h = (c.b - c.r) / d + 2.0; else h = (c.r - c.g) / d + 4.0;
+  }
+  return vec3(h * 60.0, mx > 0.0 ? d / mx : 0.0, mx);
+}
+float shapeVal(int kind, vec4 a, vec4 b, vec2 q, vec2 uv, float L, vec3 hsv, float layer) {
+  if (kind == 1) { vec2 d = a.zw - a.xy; float t = dot(q - a.xy, d) / max(dot(d, d), 1e-8); return 1.0 - smoothstep(0.0, 1.0, t); }
+  if (kind == 2) {
+    vec2 p = q - a.xy; float an = radians(b.x), cs = cos(an), sn = sin(an);
+    p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y);
+    float r = length(p / max(a.zw, vec2(1e-4)));
+    return 1.0 - smoothstep(1.0 - max(b.y, 0.001), 1.0, r);
+  }
+  if (kind == 3) return texture(uBrush, vec3(uv, layer)).r;
+  if (kind == 4) { float w = max(a.z, 0.001); return smoothstep(a.x - w, a.x, L) * (1.0 - smoothstep(a.y, a.y + w, L)); }
+  if (kind == 5) {
+    float hd = abs(mod(hsv.x - a.x + 540.0, 360.0) - 180.0);
+    return (1.0 - smoothstep(a.y * 0.6, a.y, hd)) * smoothstep(a.z * 0.5, a.z + 0.05, hsv.y);
+  }
+  return 0.0;
+}
+void computeLocal(vec2 ip, vec3 src) {
+  for (int j = 0; j < ${LOCAL_KEYS.length}; j++) LX[j] = 0.0;
+  for (int i = 0; i < ${MAX_MASKS}; i++) MV[i] = 0.0;
+  if (uMaskCount == 0) return;
+  vec2 q = ip / max(uFull.x, uFull.y), uv = clamp(ip / uFull, 0.0, 1.0);
+  vec3 lin = uLinearIn == 1 ? src * 1.46 : toLin(src);
+  float L = perc(lum(lin));
+  vec3 hsv = rgb2hsv(uLinearIn == 1 ? toSrgb(min(lin, 1.0)) : src);
+  for (int i = 0; i < ${MAX_MASKS}; i++) {
+    if (i >= uMaskCount) break;
+    vec4 meta = texelFetch(uMaskData, ivec2(0, i), 0);
+    int nc = int(meta.x);
+    float m = 0.0;
+    for (int c = 0; c < 4; c++) {
+      if (c >= nc) break;
+      vec4 cm = texelFetch(uMaskData, ivec2(5 + c * 3, i), 0);
+      float v = shapeVal(int(cm.x), texelFetch(uMaskData, ivec2(6 + c * 3, i), 0), texelFetch(uMaskData, ivec2(7 + c * 3, i), 0), q, uv, L, hsv, cm.z);
+      int op = int(cm.y + 0.5);
+      if (c == 0) m = op == 1 ? 0.0 : v;
+      else if (op == 0) m = max(m, v);
+      else if (op == 1) m *= 1.0 - v;
+      else m *= v;
+    }
+    if (meta.y > 0.5) m = 1.0 - m;
+    m = clamp(m * meta.z, 0.0, 1.0);
+    MV[i] = m;
+    for (int t = 0; t < 4; t++) {
+      vec4 l = texelFetch(uMaskData, ivec2(1 + t, i), 0);
+      if (t * 4 + 0 < ${LOCAL_KEYS.length}) LX[t * 4 + 0] += m * l.x;
+      if (t * 4 + 1 < ${LOCAL_KEYS.length}) LX[t * 4 + 1] += m * l.y;
+      if (t * 4 + 2 < ${LOCAL_KEYS.length}) LX[t * 4 + 2] += m * l.z;
+      if (t * 4 + 3 < ${LOCAL_KEYS.length}) LX[t * 4 + 3] += m * l.w;
+    }
+  }
+}
 void main() {
   vec2 ip = imagePx();
+  computeLocal(ip, texture(uSrc, (ip - uSrcRect.xy) / uSrcRect.zw).rgb);
   vec2 ctr = uFull * 0.5;
   vec2 q = (ip - ctr) / (0.5 * length(uFull));
   float r2 = dot(q, q);
@@ -229,6 +305,72 @@ float vnoise(vec2 p) {
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
 
+
+// ---- masks: data texture rows (one per mask): [count, invert, amount, -] [15 local values in 4 texels] then per component
+//      [kind, op, brush layer, -] [a] [b]; kinds 1 linear, 2 radial, 3 brush, 4 luminance range, 5 colour range.
+uniform highp sampler2D uMaskData;
+uniform int uMaskCount;
+uniform highp sampler2DArray uBrush;
+vec3 rgb2hsv(vec3 c) {
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn, h = 0.0;
+  if (d > 1e-5) {
+    if (mx == c.r) h = mod((c.g - c.b) / d, 6.0); else if (mx == c.g) h = (c.b - c.r) / d + 2.0; else h = (c.r - c.g) / d + 4.0;
+  }
+  return vec3(h * 60.0, mx > 0.0 ? d / mx : 0.0, mx);
+}
+float shapeVal(int kind, vec4 a, vec4 b, vec2 q, vec2 uv, float L, vec3 hsv, float layer) {
+  if (kind == 1) { vec2 d = a.zw - a.xy; float t = dot(q - a.xy, d) / max(dot(d, d), 1e-8); return 1.0 - smoothstep(0.0, 1.0, t); }
+  if (kind == 2) {
+    vec2 p = q - a.xy; float an = radians(b.x), cs = cos(an), sn = sin(an);
+    p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y);
+    float r = length(p / max(a.zw, vec2(1e-4)));
+    return 1.0 - smoothstep(1.0 - max(b.y, 0.001), 1.0, r);
+  }
+  if (kind == 3) return texture(uBrush, vec3(uv, layer)).r;
+  if (kind == 4) { float w = max(a.z, 0.001); return smoothstep(a.x - w, a.x, L) * (1.0 - smoothstep(a.y, a.y + w, L)); }
+  if (kind == 5) {
+    float hd = abs(mod(hsv.x - a.x + 540.0, 360.0) - 180.0);
+    return (1.0 - smoothstep(a.y * 0.6, a.y, hd)) * smoothstep(a.z * 0.5, a.z + 0.05, hsv.y);
+  }
+  return 0.0;
+}
+void computeLocal(vec2 ip, vec3 src) {
+  for (int j = 0; j < ${LOCAL_KEYS.length}; j++) LX[j] = 0.0;
+  for (int i = 0; i < ${MAX_MASKS}; i++) MV[i] = 0.0;
+  if (uMaskCount == 0) return;
+  vec2 q = ip / max(uFull.x, uFull.y), uv = clamp(ip / uFull, 0.0, 1.0);
+  vec3 lin = uLinearIn == 1 ? src * 1.46 : toLin(src);
+  float L = perc(lum(lin));
+  vec3 hsv = rgb2hsv(uLinearIn == 1 ? toSrgb(min(lin, 1.0)) : src);
+  for (int i = 0; i < ${MAX_MASKS}; i++) {
+    if (i >= uMaskCount) break;
+    vec4 meta = texelFetch(uMaskData, ivec2(0, i), 0);
+    int nc = int(meta.x);
+    float m = 0.0;
+    for (int c = 0; c < 4; c++) {
+      if (c >= nc) break;
+      vec4 cm = texelFetch(uMaskData, ivec2(5 + c * 3, i), 0);
+      float v = shapeVal(int(cm.x), texelFetch(uMaskData, ivec2(6 + c * 3, i), 0), texelFetch(uMaskData, ivec2(7 + c * 3, i), 0), q, uv, L, hsv, cm.z);
+      int op = int(cm.y + 0.5);
+      if (c == 0) m = op == 1 ? 0.0 : v;
+      else if (op == 0) m = max(m, v);
+      else if (op == 1) m *= 1.0 - v;
+      else m *= v;
+    }
+    if (meta.y > 0.5) m = 1.0 - m;
+    m = clamp(m * meta.z, 0.0, 1.0);
+    MV[i] = m;
+    for (int t = 0; t < 4; t++) {
+      vec4 l = texelFetch(uMaskData, ivec2(1 + t, i), 0);
+      if (t * 4 + 0 < ${LOCAL_KEYS.length}) LX[t * 4 + 0] += m * l.x;
+      if (t * 4 + 1 < ${LOCAL_KEYS.length}) LX[t * 4 + 1] += m * l.y;
+      if (t * 4 + 2 < ${LOCAL_KEYS.length}) LX[t * 4 + 2] += m * l.z;
+      if (t * 4 + 3 < ${LOCAL_KEYS.length}) LX[t * 4 + 3] += m * l.w;
+    }
+  }
+}
+uniform int uShowMask;
+uniform mat3 uCropM; // image px → crop frame, −1…1
 void main() {
   vec2 ip = imagePx();
   vec2 tuv = gl_FragCoord.xy / uTile.zw;
@@ -238,6 +380,7 @@ void main() {
     outColor = vec4(uLinearIn == 1 ? toSrgb(min(o * 1.4, 1.0)) : o, 1.0);
     return;
   }
+  computeLocal(ip, texture(uOrig, (ip - uSrcRect.xy) / uSrcRect.zw).rgb);
   vec4 A = texture(uA, tuv);
   vec4 S = texture(uS, tuv);
   vec4 M = texture(uM, tuv);
@@ -272,8 +415,8 @@ void main() {
   float yl = lum(c);
   c = max(mix(vec3(yl), c, satK), 0.0);
 
-  // Post-crop vignette (elliptical, follows the image shape)
-  vec2 q = (ip - uFull * 0.5) / (uFull * 0.5);
+  // Post-crop vignette (elliptical, follows the shape of the crop)
+  vec2 q = (uCropM * vec3(ip, 1.0)).xy;
   float rd = length(q) / 1.4142;
   float mid = mix(0.15, 0.95, P_vignetteMidpoint / 100.0);
   float feather = mix(0.02, 0.6, P_vignetteFeather / 100.0);
@@ -294,6 +437,7 @@ void main() {
     if (max(c.r, max(c.g, c.b)) >= 0.999) { outColor = vec4(1.0, 0.35, 0.24, 1.0); return; }
     if (max(c.r, max(c.g, c.b)) <= 0.0015) { outColor = vec4(0.42, 0.30, 1.0, 1.0); return; }
   }
+  if (uShowMask >= 0 && uShowMask < ${MAX_MASKS}) outc = mix(outc, vec3(1.0, 0.18, 0.2), MV[uShowMask] * 0.55);
   outColor = vec4(clamp(outc, 0.0, 1.0), 1.0);
 }`;
 

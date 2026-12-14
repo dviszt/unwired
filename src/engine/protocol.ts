@@ -1,11 +1,13 @@
 import type { BasicParams } from '../doc/model';
 import type { Curve, Lut3D } from '../doc/params';
 import type { Geometry } from './geometry';
+import type { Mask } from '../doc/masks';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp';
-export interface RenderOpts { original: boolean; clipping: boolean; frame?: boolean; } // frame: show the whole turned frame (crop mode)
+export interface RenderOpts { original: boolean; clipping: boolean; frame?: boolean; showMask?: number; } // showMask: index among visible masks, −1/undefined = none // frame: show the whole turned frame (crop mode)
 export interface Caps { renderer: 'webgl2'; maxTexture: number; gpu: string; floatTargets: boolean; }
-export interface Look { params: BasicParams; curve?: Curve; geo?: Geometry; }
+export interface Look { params: BasicParams; curve?: Curve; geo?: Geometry; masks?: Mask[]; }
+export interface MaskView { index: number; } // red overlay for this mask
 
 /** A decoded RAW frame: 16-bit linear RGB, 3 values per pixel. */
 export interface RawFrame { width: number; height: number; data: Uint16Array; }

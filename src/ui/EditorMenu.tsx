@@ -91,7 +91,7 @@ export function InfoSheet({ name, file, mime, raw, width, height, size, created,
 
 export function HelpSheet({ onClose }: { onClose: () => void }) {
   const t = useT();
-  const keys: MessageKey[] = ['help.tap', 'help.hold', 'help.doubleTapSlider', 'help.fine', 'help.typeValue', 'help.pinch', 'help.twoFinger', 'help.threeFinger', 'help.wheel', 'help.crop', 'help.wb', 'help.collapse'];
+  const keys: MessageKey[] = ['help.tap', 'help.hold', 'help.doubleTapSlider', 'help.fine', 'help.typeValue', 'help.pinch', 'help.twoFinger', 'help.threeFinger', 'help.wheel', 'help.crop', 'help.wb', 'help.collapse', 'help.mask'];
   return (
     <Sheet title={t('menu.help')} onClose={onClose}>
       {keys.map((k) => <p key={k} style={{ margin: 0, padding: '11px 0', borderBottom: '1px solid #2A2D33', fontSize: 15, lineHeight: 1.4 }}>{t(k)}</p>)}

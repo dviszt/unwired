@@ -1,8 +1,9 @@
 /// <reference lib="webworker" />
 // Render worker: owns the WebGL2 context on an OffscreenCanvas and runs the multi-pass develop pipeline
 // for the live preview, the histogram, thumbnails and tiled full-resolution export.
-import { VERT, DEVELOP, BLUR, FINISH, GEO, PARAM_COUNT } from './shaders';
-import { isIdentityGeo, outputSize, outputToSource, sourceBounds, compose, type Affine, type Geometry } from './geometry';
+import { VERT, DEVELOP, BLUR, FINISH, GEO, PARAM_VEC4 } from './shaders';
+import { packMasks, MAX_MASKS, TEX_W, DAB, type Mask } from '../doc/masks';
+import { isIdentityGeo, outputSize, outputToSource, sourceBounds, compose, invert, type Affine, type Geometry } from './geometry';
 import type { ToWorker, FromWorker, RenderOpts, ExportFormat, Look, Source, RawFrame, ImageStats } from './protocol';
 import { PARAM_KEYS, DEFAULTS, curveLut, isIdentityCurve, type Lut3D } from '../doc/params';
 import { rgb16ToHalfRGBA, downscaleRgb16 } from './half';
@@ -22,10 +23,15 @@ let canvasW = 0, canvasH = 0;
 let curveTex: WebGLTexture, lutTex: WebGLTexture;
 let hasCurve = false, lutAmt = 0, lutSize = 2;
 let lastLook: Look | null = null;
+// masks
+let maskTex: WebGLTexture, brushTex: WebGLTexture | null = null;
+let maskCount = 0, brushW = 1, brushH = 1, brushDepth = 0;
+interface Layer { id: string; dabs: number; first: number; canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D; }
+let layers: Layer[] = [];
 let lastOpts: RenderOpts = { original: false, clipping: false };
 let histTimer: ReturnType<typeof setTimeout> | undefined;
 let frameQueued = false;
-const params = new Float32Array(PARAM_COUNT);
+const params = new Float32Array(PARAM_VEC4 * 4);
 
 function compile(type: number, src: string) {
   const s = gl.createShader(type)!;
@@ -52,10 +58,10 @@ function init(c: OffscreenCanvas) {
   if (!ctx) throw new Error('webgl2 unavailable');
   gl = ctx;
   floatTargets = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
-  const common = ['P', 'uTile', 'uFull', 'uScale'];
+  const common = ['P4', 'uTile', 'uFull', 'uScale', 'uMaskData', 'uMaskCount', 'uBrush'];
   develop = program(DEVELOP, [...common, 'uSrc', 'uSrcRect', 'uLinearIn', 'uBase', 'uCurve', 'uHasCurve', 'uLut', 'uLutAmt', 'uLutSize']);
   blur = program(BLUR, ['uIn', 'uInSize', 'uOutSize', 'uDir', 'uSigma']);
-  finish = program(FINISH, [...common, 'uA', 'uS', 'uM', 'uL', 'uOriginal', 'uOrig', 'uSrcRect', 'uLinearIn', 'uClip', 'uEncode']);
+  finish = program(FINISH, [...common, 'uA', 'uS', 'uM', 'uL', 'uOriginal', 'uOrig', 'uSrcRect', 'uLinearIn', 'uClip', 'uEncode', 'uShowMask', 'uCropM']);
   geoP = program(GEO, ['uIn', 'uInSize', 'uOutSize', 'uM']);
   const buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -69,6 +75,11 @@ function init(c: OffscreenCanvas) {
   gl.bindTexture(gl.TEXTURE_3D, lutTex);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
   gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, 2, 2, 2, 0, gl.RGBA, gl.FLOAT, new Float32Array(32));
+  maskTex = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, maskTex);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, TEX_W, MAX_MASKS, 0, gl.RGBA, gl.FLOAT, new Float32Array(TEX_W * MAX_MASKS * 4));
+  allocBrush(1);
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
   post({ type: 'ready', caps: { renderer: 'webgl2', maxTexture: maxTex, gpu, floatTargets } });
@@ -145,7 +156,7 @@ function runPipeline(src: WebGLTexture, srcRect: Region, tile: Region, full: { w
   // 1. develop
   gl.useProgram(develop.p);
   gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); gl.viewport(0, 0, w, h);
-  gl.uniform1fv(develop.u.P, params);
+  gl.uniform4fv(develop.u.P4, params);
   gl.uniform4f(develop.u.uTile, tile.x, tile.y, w, h);
   gl.uniform2f(develop.u.uFull, full.w, full.h);
   gl.uniform1f(develop.u.uScale, scale);
@@ -158,6 +169,9 @@ function runPipeline(src: WebGLTexture, srcRect: Region, tile: Region, full: { w
   bindTex(2, lutTex, gl.TEXTURE_3D); gl.uniform1i(develop.u.uLut, 2);
   gl.uniform1f(develop.u.uLutAmt, original ? 0 : lutAmt);
   gl.uniform1f(develop.u.uLutSize, lutSize);
+  bindTex(3, maskTex); gl.uniform1i(develop.u.uMaskData, 3);
+  bindTex(4, brushTex!, gl.TEXTURE_2D_ARRAY); gl.uniform1i(develop.u.uBrush, 4);
+  gl.uniform1i(develop.u.uMaskCount, original ? 0 : maskCount);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
   // 2. blurs: small (sharpen radius), medium at ½ (texture, colour noise), large at ¼ (clarity, dehaze)
@@ -188,7 +202,7 @@ function runPipeline(src: WebGLTexture, srcRect: Region, tile: Region, full: { w
   // 3. finish
   gl.useProgram(finish.p);
   gl.bindFramebuffer(gl.FRAMEBUFFER, out); gl.viewport(0, 0, w, h);
-  gl.uniform1fv(finish.u.P, params);
+  gl.uniform4fv(finish.u.P4, params);
   gl.uniform4f(finish.u.uTile, tile.x, tile.y, w, h);
   gl.uniform2f(finish.u.uFull, full.w, full.h);
   gl.uniform1f(finish.u.uScale, scale);
@@ -201,7 +215,82 @@ function runPipeline(src: WebGLTexture, srcRect: Region, tile: Region, full: { w
   bindTex(2, M2.tex); gl.uniform1i(finish.u.uM, 2);
   bindTex(3, L2.tex); gl.uniform1i(finish.u.uL, 3);
   bindTex(4, src); gl.uniform1i(finish.u.uOrig, 4);
+  bindTex(5, maskTex); gl.uniform1i(finish.u.uMaskData, 5);
+  bindTex(6, brushTex!, gl.TEXTURE_2D_ARRAY); gl.uniform1i(finish.u.uBrush, 6);
+  gl.uniform1i(finish.u.uMaskCount, original ? 0 : maskCount);
+  gl.uniform1i(finish.u.uShowMask, opts.showMask ?? -1);
+  // vignette follows the crop: image px → crop frame (−1…1)
+  const g = look?.geo && !isIdentityGeo(look.geo) && !original ? look.geo : null;
+  let cm: Affine = [2 / full.w, 0, -1, 0, 2 / full.h, -1];
+  if (g) { const o = outputSize(full.w, full.h, g); cm = compose([2 / o.w, 0, -1, 0, 2 / o.h, -1], invert(outputToSource(full.w, full.h, g, o.w, o.h))); }
+  gl.uniformMatrix3fv(finish.u.uCropM, false, [cm[0], cm[3], 0, cm[1], cm[4], 0, cm[2], cm[5], 1]);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+// ---- masks -----------------------------------------------------------------------------------------
+function allocBrush(depth: number) {
+  if (brushTex && depth <= brushDepth) return;
+  if (brushTex) gl.deleteTexture(brushTex);
+  brushDepth = Math.max(1, depth);
+  brushTex = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, brushTex);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.R8, brushW, brushH, brushDepth, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+  for (const l of layers) l.dabs = -1; // contents lost: redraw
+}
+/** Brush layers are kept at 1024 px on the long side; soft brushes need no more. */
+function sizeBrush(w: number, h: number) {
+  const L = Math.max(w, h), bw = Math.max(1, Math.round((1024 * w) / L)), bh = Math.max(1, Math.round((1024 * h) / L));
+  if (bw === brushW && bh === brushH) return;
+  brushW = bw; brushH = bh; layers = [];
+  if (brushTex) { gl.deleteTexture(brushTex); brushTex = null; brushDepth = 0; }
+  allocBrush(1);
+}
+function drawDabs(l: Layer, d: number[], from: number) {
+  const c = l.ctx, S = Math.max(brushW, brushH);
+  for (let i = from; i < d.length; i += DAB) {
+    const x = d[i] * S, y = d[i + 1] * S, r = Math.max(0.5, d[i + 2] * S), hard = d[i + 3], flow = d[i + 4], erase = d[i + 5] > 0.5;
+    const gr = c.createRadialGradient(x, y, r * Math.min(0.98, hard), x, y, r);
+    gr.addColorStop(0, `rgba(255,255,255,${flow})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    c.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
+    c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+  }
+}
+function uploadLayer(i: number, l: Layer) {
+  const img = l.ctx.getImageData(0, 0, brushW, brushH).data, a = new Uint8Array(brushW * brushH);
+  for (let k = 0, j = 3; k < a.length; k++, j += 4) a[k] = img[j];
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, brushTex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, brushW, brushH, 1, gl.RED, gl.UNSIGNED_BYTE, a);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+}
+/** Uploads the mask table and brings the brush layers up to date (only new dabs are drawn while painting). */
+function setMasks(masks: Mask[] | undefined) {
+  const brushes: { id: string; dabs: number[] }[] = [];
+  const layerOf = new Map<string, number>();
+  for (const m of masks ?? []) {
+    if (m.hidden) continue;
+    for (const c of m.components) if (c.shape.kind === 'brush') { layerOf.set(c.id, brushes.length); brushes.push({ id: c.id, dabs: c.shape.dabs }); }
+  }
+  allocBrush(brushes.length);
+  brushes.forEach((b, i) => {
+    let l = layers[i];
+    if (!l || l.id !== b.id) {
+      const canvas = new OffscreenCanvas(brushW, brushH);
+      l = layers[i] = { id: b.id, dabs: -1, first: NaN, canvas, ctx: canvas.getContext('2d')! };
+    }
+    const first = b.dabs.length ? b.dabs[0] + b.dabs[1] * 7.13 : 0;
+    if (l.dabs === b.dabs.length && l.first === first) return;
+    if (l.dabs < 0 || b.dabs.length < l.dabs || l.first !== first) { l.ctx.clearRect(0, 0, brushW, brushH); l.dabs = 0; }
+    drawDabs(l, b.dabs, l.dabs);
+    l.dabs = b.dabs.length; l.first = first;
+    uploadLayer(i, l);
+  });
+  layers.length = brushes.length;
+  const packed = packMasks(masks, (maskIndex, compIndex) => layerOf.get(masks![maskIndex].components[compIndex].id) ?? 0);
+  maskCount = packed.count;
+  gl.bindTexture(gl.TEXTURE_2D, maskTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEX_W, MAX_MASKS, gl.RGBA, gl.FLOAT, packed.data);
 }
 
 // ---- sources ------------------------------------------------------------------------------------
@@ -223,11 +312,13 @@ function load(source: Source) {
     linearIn = true;
   }
   sizeCanvas(srcW, srcH);
+  sizeBrush(srcW, srcH);
   releasePool();
 }
 
 function setLook(look: Look) {
   lastLook = look;
+  setMasks(look.masks);
   const want = !isIdentityCurve(look.curve);
   if (want || hasCurve) {
     gl.bindTexture(gl.TEXTURE_2D, curveTex);

@@ -44,3 +44,14 @@ export const IconFlipH = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path
 export const IconFlipV = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 12h18" strokeDasharray="2 2" /><path d="M7 9 17 3v6z" /><path d="m7 15 10 6v-6z" fill="currentColor" /></svg>;
 export const IconLevel = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 15 21 9" /><circle cx="12" cy="12" r="2.2" /><path d="M3 20h18" strokeDasharray="2 3" /></svg>;
 export const IconPipette = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="m14 4 6 6M17 3l4 4-2.5 2.5-4-4z" /><path d="M14.5 6.5 5 16v3h3l9.5-9.5" /></svg>;
+export const IconBrush = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M19 3 9.5 12.5" /><path d="M9.5 12.5c-2 0-3.5 1.5-3.5 3.5 0 1.6-1 2.6-2.5 3 1 1 2.6 1.5 4 1.5 3 0 5-2 5-4.5" /><path d="m8.5 13.5 2 2" /></svg>;
+export const IconLinear = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M3 15h18" strokeDasharray="2 2" /><path d="M3 12h18" /></svg>;
+export const IconRadial = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><rect x="3" y="3" width="18" height="18" rx="2" /><ellipse cx="12" cy="12" rx="6" ry="4.5" /><ellipse cx="12" cy="12" rx="3" ry="2.2" strokeDasharray="1.5 1.5" /></svg>;
+export const IconLuma = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" /><path d="M12 8v8" /></svg>;
+export const IconColorRange = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" /><path d="M9 15a3 3 0 0 0 3 3" /></svg>;
+export const IconSubject = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="12" cy="8" r="3.5" /><path d="M5 20c1-4 4-6 7-6s6 2 7 6" /><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3" /></svg>;
+export const IconSky = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M7 17a4 4 0 0 1 .5-8 5 5 0 0 1 9.5 1.5A3.5 3.5 0 0 1 17 17z" /><path d="M3 21h18" /></svg>;
+export const IconEyeOff = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 3l18 18" /><path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.6 6.6A17 17 0 0 0 2 12s4 7 10 7a10 10 0 0 0 4-.8" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>;
+export const IconInvert = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 21 21 3V21z" fill="currentColor" stroke="none" /></svg>;
+export const IconMinus = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M5 12h14" /></svg>;
+export const IconIntersect = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="9" cy="12" r="6" /><circle cx="15" cy="12" r="6" /><path d="M12 7a6 6 0 0 1 0 10 6 6 0 0 1 0-10z" fill="currentColor" stroke="none" /></svg>;

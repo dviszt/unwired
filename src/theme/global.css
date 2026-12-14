@@ -192,3 +192,11 @@ button { cursor: pointer; }
 .ed-modes.labelled .ed-mode[data-current="true"] .lbl { color: var(--volt); }
 .ed-modes.labelled .ed-mode svg { width: 20px; height: 20px; }
 .ed-panel { transition: height .28s var(--ease-out), opacity .22s, background .18s, transform .3s var(--ease-out); }
+.mask-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.mask-tile { min-height: 76px; border: 1px solid #2A2D33; border-radius: var(--radius-md); background: rgba(16,17,20,.5); color: var(--bone);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 11px; padding: 6px 4px; text-align: center; line-height: 1.2; position: relative; }
+.mask-tile svg { width: 24px; height: 24px; }
+.mask-tile.soon { color: #6A6F78; }
+.mask-tile small { font-size: 9px; color: var(--ultraviolet); position: absolute; top: 4px; right: 5px; }
+.mask-chip { height: 34px; padding: 0 12px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.comp-chip { height: 34px; width: 46px; padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }

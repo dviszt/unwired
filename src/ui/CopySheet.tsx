@@ -7,7 +7,7 @@ import { IconCheck, IconBack } from './icons';
 import type { Geometry } from '../engine/geometry';
 
 export type GeoPart = 'crop' | 'angle' | 'orient';
-export interface CopyItem { id: string; label: MessageKey; keys: ParamKey[]; curve?: boolean; geo?: GeoPart; }
+export interface CopyItem { id: string; label: MessageKey; keys: ParamKey[]; curve?: boolean; geo?: GeoPart; masks?: boolean; }
 export interface CopyGroup { id: string; label: MessageKey; items: CopyItem[]; }
 const k = (prefix: string) => PARAM_KEYS.filter((p) => p.startsWith(prefix));
 export const COPY_GROUPS: CopyGroup[] = [
@@ -32,6 +32,7 @@ export const COPY_GROUPS: CopyGroup[] = [
     { id: 'sharpen', label: 'develop.sub.sharpen', keys: ['sharpen', 'sharpenRadius', 'sharpenMasking'] },
     { id: 'noise', label: 'develop.param.noise', keys: ['noise'] },
     { id: 'colorNoise', label: 'develop.param.colorNoise', keys: ['colorNoise'] }] },
+  { id: 'masking', label: 'develop.mode.mask', items: [{ id: 'masks', label: 'copy.item.masks', keys: [], masks: true }] },
   { id: 'optics', label: 'develop.tab.optics', items: (['distortion', 'vignetteCorrection', 'chromatic'] as ParamKey[]).map((p) => ({ id: p, label: `develop.param.${p}` as MessageKey, keys: [p] })) }
 ];
 const ALL_IDS = COPY_GROUPS.flatMap((g) => g.items.map((i) => i.id));
@@ -53,7 +54,7 @@ export function CopySheet({ isChanged, onCancel, onCopy }: Props) {
   const t = useT();
   const [sel, setSel] = useState<Set<string>>(() => {
     try { const v = JSON.parse(localStorage.getItem(SEL_KEY) ?? 'null'); if (Array.isArray(v)) return new Set(v.filter((x) => ALL_IDS.includes(x))); } catch { /* ignore */ }
-    return new Set(ALL_IDS.filter((id) => !id.startsWith('geo.'))); // like Lightroom: geometry is off unless chosen
+    return new Set(ALL_IDS.filter((id) => !id.startsWith('geo.') && id !== 'masks')); // like Lightroom: geometry and masks are off unless chosen
   });
   const [open, setOpen] = useState<string | null>(null);
   const [selMenu, setSelMenu] = useState(false);
@@ -122,18 +123,20 @@ export function CopySheet({ isChanged, onCancel, onCopy }: Props) {
 }
 
 /** Builds the clipboard content from the chosen items. */
-export function pickSettings(items: CopyItem[], params: Record<ParamKey, number>, curve: unknown, geo: Geometry) {
-  const out: { params: Partial<Record<ParamKey, number>>; curve?: unknown; hasCurve: boolean; geo?: Partial<Geometry> } = { params: {}, hasCurve: false };
+export function pickSettings(items: CopyItem[], params: Record<ParamKey, number>, curve: unknown, geo: Geometry, masks?: unknown[]) {
+  const out: { params: Partial<Record<ParamKey, number>>; curve?: unknown; hasCurve: boolean; geo?: Partial<Geometry>; masks?: unknown[] } = { params: {}, hasCurve: false };
   for (const i of items) {
     for (const key of i.keys) out.params[key] = params[key];
     if (i.curve) { out.hasCurve = true; out.curve = curve ?? null; }
     if (i.geo === 'crop') out.geo = { ...out.geo, crop: geo.crop, aspect: geo.aspect };
     if (i.geo === 'angle') out.geo = { ...out.geo, angle: geo.angle };
     if (i.geo === 'orient') out.geo = { ...out.geo, orient: geo.orient };
+    if (i.masks) out.masks = masks ?? [];
   }
   return out;
 }
-export function itemChanged(i: CopyItem, params: Record<ParamKey, number>, curveChanged: boolean, geo: Geometry) {
+export function itemChanged(i: CopyItem, params: Record<ParamKey, number>, curveChanged: boolean, geo: Geometry, hasMasks = false) {
+  if (i.masks) return hasMasks;
   if (i.geo === 'crop') return geo.crop.x > 1e-6 || geo.crop.y > 1e-6 || geo.crop.w < 1 - 1e-6 || geo.crop.h < 1 - 1e-6;
   if (i.geo === 'angle') return Math.abs(geo.angle) > 1e-4;
   if (i.geo === 'orient') return !(geo.orient[0] === 1 && geo.orient[3] === 1);

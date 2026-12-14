@@ -17,10 +17,12 @@ interface Props {
   overlay?: (state: { zoom: number; pinching: boolean }) => ReactNode;
   /** Changing this briefly fades the photo, to hide the switch to differently framed content (e.g. entering crop). */
   contentKey?: string;
+  /** Brush / tap tools: one finger goes to these (coordinates 0…1 on the photo), two fingers still zoom and pan. */
+  paint?: { down: (x: number, y: number) => void; move: (x: number, y: number) => void; up: () => void; cancel: () => void } | null;
   children?: ReactNode;
 }
 
-export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, locked = false, layout = null, overlay, contentKey, children }: Props) {
+export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, locked = false, layout = null, overlay, contentKey, paint = null, children }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ z: 1, x: 0, y: 0 });
@@ -36,6 +38,8 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   const downAt = useRef(0);
   const tapTimer = useRef<ReturnType<typeof setTimeout>>();
   const wasHold = useRef(false);
+  const painting = useRef(false);
+  const norm = (e: React.PointerEvent): [number, number] => { const r = canvasHost.current!.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
 
   useEffect(() => {
     // A fresh canvas per mount: transferControlToOffscreen can be called only once per element.
@@ -80,6 +84,8 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
     const onCrop = locked && !!(e.target as Element).closest?.('[data-crop]');
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), onCrop });
     maxFingers.current = Math.max(maxFingers.current, pts.current.size);
+    if (pts.current.size === 1 && paint) { painting.current = true; moved.current = false; const [x, y] = norm(e); paint.down(x, y); return; }
+    if (pts.current.size === 2 && painting.current) { painting.current = false; paint?.cancel(); }
     if (pts.current.size === 1 && locked) { moved.current = false; downAt.current = performance.now(); wasHold.current = false; }
     else if (pts.current.size === 1) {
       moved.current = false; downAt.current = performance.now(); wasHold.current = false;
@@ -99,6 +105,7 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   };
   const move = (e: React.PointerEvent) => {
     const p = pts.current.get(e.pointerId); if (!p) return;
+    if (painting.current && pts.current.size === 1) { const [x, y] = norm(e); paint?.move(x, y); return; }
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
     if (Math.hypot(p.x - p.sx, p.y - p.sy) > 8) { moved.current = true; clearTimeout(holdTimer.current); }
@@ -117,6 +124,7 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   const up = (e: React.PointerEvent) => {
     const was = pts.current.get(e.pointerId);
     pts.current.delete(e.pointerId);
+    if (painting.current) { painting.current = false; paint?.up(); if (pts.current.size === 0) { maxFingers.current = 0; } return; }
     clearTimeout(holdTimer.current);
     if (holding.current) { holding.current = false; onHoldOriginal(false); }
     if (pts.current.size === 1) startPinch();

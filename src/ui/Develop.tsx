@@ -21,6 +21,10 @@ import { ColorWheel } from './ColorWheel';
 import { PresetsPanel, saveLookAsPreset, type LookState } from './PresetsPanel';
 import { CropView, type CanvasLayout } from './CropView';
 import { WbPicker } from './WbPicker';
+import { MaskPanel, type BrushTool } from './MaskPanel';
+import { MaskOverlay } from './MaskOverlay';
+import { newMask, newShape, mid as maskUid, sanitizeMasks, type Mask, type Op, type Shape } from '../doc/masks';
+import { apply as applyAff, invert as invertAff, outputToSource } from '../engine/geometry';
 import { wbFromNeutral, samplePatch, autoWhiteBalance } from '../engine/whitebalance';
 import { IDENTITY_GEO, ASPECTS, sanitizeGeo, isIdentityGeo, fitCrop, cropForAspect, rotate90, flip, orientedSize, outputSize, type Geometry, type Aspect } from '../engine/geometry';
 import { CopySheet, pickSettings, itemChanged } from './CopySheet';
@@ -28,7 +32,7 @@ import { EditorMenu, InfoSheet, HelpSheet, type ViewOptions } from './EditorMenu
 import { IconBack, IconUndo, IconRedo, IconAuto, IconSun, IconThermo, IconEffects, IconDetail, IconOptics, IconPresets, IconCrop, IconAdjust, IconMask, IconRemove,
   IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset, IconCheck, IconPipette } from './icons';
 
-type Mode = 'presets' | 'crop' | 'adjust';
+type Mode = 'presets' | 'crop' | 'adjust' | 'mask';
 type Cat = 'light' | 'color' | 'effects' | 'detail' | 'optics';
 type Sub = 'curve' | 'mix' | 'grading' | null;
 type Region = 'all' | 'Shadow' | 'Mid' | 'High' | 'Global';
@@ -98,7 +102,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const params = useMemo(() => (layer ? basicParamsOf(layer) : { ...BASIC_DEFAULTS }), [layer]);
   const data = useMemo(() => (layer ? basicDataOf(layer) : {}), [layer]);
   const geo: Geometry = useMemo(() => (data.geo ? sanitizeGeo(data.geo) : IDENTITY_GEO), [data.geo]);
-  const look: LookState = useMemo(() => ({ params, curve: data.curve, geo: isIdentityGeo(geo) ? undefined : geo }), [params, data.curve, geo]);
+  const masks: Mask[] = data.masks ?? [];
+  const look: LookState = useMemo(() => ({ params, curve: data.curve, geo: isIdentityGeo(geo) ? undefined : geo, masks: data.masks?.length ? data.masks : undefined }), [params, data.curve, geo, data.masks]);
   const srcW = asset?.width ?? 3000, srcH = asset?.height ?? 2000;
   const aspect = (() => {
     const o = mode === 'crop' ? orientedSize(srcW, srcH, geo.orient) : outputSize(srcW, srcH, geo);
@@ -109,6 +114,16 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [presetSession, setPresetSession] = useState(0);
   const presetEntry = useRef<LookState | null>(null); // look before the first preset of this round, for ✕
   const [collapsed, setCollapsed] = useState(false);
+  // masks
+  const [maskId, setMaskId] = useState<string | null>(null);
+  const [compId, setCompId] = useState<string | null>(null);
+  const [maskAdding, setMaskAdding] = useState<Op | 'new' | null>(null);
+  const [maskOverlay, setMaskOverlay] = useState(true);
+  const [brush, setBrush] = useState<BrushTool>({ size: 25, feather: 60, flow: 100, erase: false });
+  const [maskPick, setMaskPick] = useState(false);
+  const [cursor, setCursor] = useState<{ x: number; y: number; r: number; erase: boolean } | null>(null);
+  const stroke = useRef<{ base: number[]; last: [number, number] | null; key: string } | null>(null);
+  const pickImg = useRef<{ width: number; height: number; data: Uint8Array } | null>(null);
   const [pick, setPick] = useState<null | { img: { width: number; height: number; data: Uint8Array }; x: number; y: number; start: { temperature: number; tint: number }; clipped: boolean; rgb: [number, number, number] }>(null);
   const [wbMenu, setWbMenu] = useState(false);
   const autoWb = useRef<{ temperature: number; tint: number } | null>(null);
@@ -121,7 +136,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const cropEntry = useRef<Geometry>(IDENTITY_GEO); // geometry when crop mode was opened, for ✕
   const setGeo = (g: Geometry, label: string, gestureKey?: string) => setLook({}, { geo: isIdentityGeo(g) ? undefined : g }, label, gestureKey);
   const budget = budgetFor(caps?.tier ?? 'mid');
-  const clip = useMemo(() => lsGet<{ params: Partial<BasicParams>; curve?: Curve | null; hasCurve?: boolean; geo?: Partial<Geometry> }>(LS.clip), [menu]); // eslint-disable-line react-hooks/exhaustive-deps
+  const clip = useMemo(() => lsGet<{ params: Partial<BasicParams>; curve?: Curve | null; hasCurve?: boolean; geo?: Partial<Geometry>; masks?: unknown[] }>(LS.clip), [menu]); // eslint-disable-line react-hooks/exhaustive-deps
   const prev = useMemo(() => lsGet<LookState & { project: string }>(LS.prev), []);
 
   const onCanvas = useCallback((canvas: HTMLCanvasElement) => {
@@ -158,9 +173,13 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   }, []);
 
   useEffect(() => () => { clearTimeout(thumbTimer.current); renderer.current?.dispose(); }, []);
+  // red overlay: the selected mask, while working on masks (index among the visible masks, as the worker packs them)
+  const selMask = masks.find((m) => m.id === maskId) ?? masks[masks.length - 1] ?? null;
+  const showMask = mode === 'mask' && maskOverlay && !active && !maskAdding && selMask && !selMask.hidden
+    ? masks.filter((m) => !m.hidden).indexOf(selMask) : -1;
   useEffect(() => {
-    renderer.current?.render(look, { original: holdOriginal || view.compare, clipping: view.clipping, frame: mode === 'crop' });
-  }, [look, holdOriginal, view.compare, view.clipping, rendererReady, mode]);
+    renderer.current?.render(look, { original: holdOriginal || view.compare, clipping: view.clipping, frame: mode === 'crop', showMask });
+  }, [look, holdOriginal, view.compare, view.clipping, rendererReady, mode, showMask]);
 
   useEffect(() => {
     const r = renderer.current; if (!r || !project) return;
@@ -215,9 +234,84 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   };
   const aspectLabel = geo.aspect === 'free' || geo.aspect === 'orig' || geo.aspect === 'custom' ? t(`crop.aspect.${geo.aspect}` as MessageKey) : geo.aspect;
 
+  // ---- masks: display (0…1 over the photo as shown) ↔ image units (source px ÷ long side) ----
+  const Lside = Math.max(srcW, srcH);
+  const outSz = outputSize(srcW, srcH, geo);
+  const o2s = outputToSource(srcW, srcH, geo, outSz.w, outSz.h), s2o = invertAff(o2s);
+  const toImg = (dx: number, dy: number): [number, number] => { const [x, y] = applyAff(o2s, dx * outSz.w, dy * outSz.h); return [x / Lside, y / Lside]; };
+  const toDisp = (x: number, y: number): [number, number] => { const [a, b] = applyAff(s2o, x * Lside, y * Lside); return [a / outSz.w, b / outSz.h]; };
+  const setMasks = (next: Mask[], label: string, gk?: string) => setLook({}, { masks: next.length ? next : undefined }, label, gk);
+  const curMask = masks.find((m) => m.id === maskId) ?? null;
+  const curComp = curMask?.components.find((c) => c.id === compId) ?? curMask?.components[0] ?? null;
+  const createMask = (kind: Shape['kind']) => {
+    if (maskAdding && maskAdding !== 'new' && curMask) {
+      const c = { id: maskUid('c'), op: maskAdding, shape: newShape(kind, srcW, srcH) };
+      setMasks(masks.map((m) => (m.id === curMask.id ? { ...m, components: [...m.components, c] } : m)), 'mask.addPart');
+      setCompId(c.id);
+    } else {
+      const m = newMask(kind, srcW, srcH);
+      setMasks([...masks, m], 'mask.new'); setMaskId(m.id); setCompId(m.components[0].id);
+    }
+    setMaskAdding(null); setMaskPick(false);
+    if (kind === 'luma' || kind === 'color') void ensurePickImg();
+  };
+  const ensurePickImg = async () => { if (!pickImg.current && renderer.current) pickImg.current = await renderer.current.pickSource(480, look.geo); return pickImg.current; };
+  const brushRadius = 0.01 + Math.pow(brush.size / 100, 1.6) * 0.24; // image units
+  const paintHandlers = mode === 'mask' && !maskAdding && curMask && curComp && (maskPick || curComp.shape.kind === 'brush') ? {
+    down: (x: number, y: number) => {
+      if (maskPick) { void pickFromPhoto(x, y); return; }
+      if (curComp.shape.kind !== 'brush') return;
+      stroke.current = { base: curComp.shape.dabs, last: null, key: `brush.${maskUid('s')}` };
+      addDabs(x, y);
+    },
+    move: (x: number, y: number) => { if (stroke.current) addDabs(x, y); },
+    up: () => { if (stroke.current) { stroke.current = null; endGesture(); } setCursor(null); },
+    cancel: () => { const st = stroke.current; if (st && curMask && curComp?.shape.kind === 'brush') { stroke.current = null; updateComp({ kind: 'brush', dabs: st.base }, 'brush.cancel'); endGesture(); } setCursor(null); }
+  } : null;
+  const updateComp = (shape: Shape, label: string, gk?: string) => {
+    if (!curMask || !curComp) return;
+    setMasks(masks.map((m) => (m.id === curMask.id ? { ...m, components: m.components.map((c) => (c.id === curComp.id ? { ...c, shape } : c)) } : m)), label, gk);
+  };
+  const addDabs = (dx: number, dy: number) => {
+    const st = stroke.current; if (!st || !curComp || curComp.shape.kind !== 'brush') return;
+    const [x, y] = toImg(dx, dy), r = brushRadius, step = r * 0.3;
+    const pts: [number, number][] = [];
+    if (!st.last) pts.push([x, y]);
+    else {
+      const d = Math.hypot(x - st.last[0], y - st.last[1]);
+      if (d < step) { updateCursor(dx, dy); return; }
+      const n = Math.floor(d / step);
+      for (let i = 1; i <= n; i++) pts.push([st.last[0] + ((x - st.last[0]) * i * step) / d, st.last[1] + ((y - st.last[1]) * i * step) / d]);
+    }
+    st.last = pts[pts.length - 1];
+    const add: number[] = [];
+    for (const [px, py] of pts) add.push(px, py, r, 1 - brush.feather / 100, brush.flow / 100, brush.erase ? 1 : 0);
+    updateComp({ kind: 'brush', dabs: [...curComp.shape.dabs, ...add] }, 'mask.brush', st.key);
+    updateCursor(dx, dy);
+  };
+  // brush cursor: radius as a fraction of the photo's displayed width
+  const updateCursor = (dx: number, dy: number) => setCursor({ x: dx, y: dy, r: (brushRadius * Lside) / outSz.w, erase: brush.erase });
+  const pickFromPhoto = async (dx: number, dy: number) => {
+    const img = await ensurePickImg(); setMaskPick(false);
+    if (!img || !curComp) return;
+    const sm = samplePatch(img, dx * (img.width - 1), dy * (img.height - 1), 3);
+    const s = curComp.shape;
+    if (s.kind === 'luma') {
+      const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+      const L = Math.pow(0.2126 * lin(sm.r) + 0.7152 * lin(sm.g) + 0.0722 * lin(sm.b), 1 / 2.2);
+      updateComp({ ...s, lo: Math.max(0, L - 0.12), hi: Math.min(1, L + 0.12) }, 'mask.pickLuma');
+    } else if (s.kind === 'color') {
+      const r = sm.r / 255, g = sm.g / 255, b = sm.b / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+      let h = 0;
+      if (d > 1e-4) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      updateComp({ ...s, hue: Math.round(((h * 60) + 360) % 360), minSat: Math.min(0.6, Math.max(0.05, (mx ? d / mx : 0) * 0.5)) }, 'mask.pickColor');
+    }
+  };
+
   const toggleMode = (m: Mode) => {
     if (mode === m) { setCollapsed((c) => !c); setSub(null); return; }
     setCollapsed(false); setMode(m);
+    if (m === 'mask') { setSub(null); if (!masks.length) setMaskAdding('new'); else if (!curMask) { const last = masks[masks.length - 1]; setMaskId(last.id); setCompId(last.components[0].id); } }
   };
   // ---- white balance ----
   const wbLabel = params.temperature === 0 && params.tint === 0 ? t('wb.asShot')
@@ -329,13 +423,14 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           else {
             const patch: Partial<EffectData> = clip.hasCurve ? { curve: clip.curve && !isIdentityCurve(clip.curve) ? clip.curve : undefined } : {};
             if (clip.geo) { const g = fitCrop(srcW, srcH, sanitizeGeo({ ...geo, ...clip.geo })); patch.geo = isIdentityGeo(g) ? undefined : g; }
+            if (clip.masks) { const mk = sanitizeMasks(clip.masks).map((m) => ({ ...m, id: maskUid('m'), components: m.components.map((c) => ({ ...c, id: maskUid('c') })) })); patch.masks = mk.length ? mk : undefined; }
             setLook(clip.params, patch, 'paste');
           }
           showToast(t('menu.pasted'));
         }
         break;
       case 'previous': if (prev) { applyLook(prev, 'previous'); showToast(t('menu.previousApplied')); } break;
-      case 'reset': setLook({ ...DEFAULTS }, { curve: undefined, lut: undefined, geo: undefined }, 'reset'); break;
+      case 'reset': setLook({ ...DEFAULTS }, { curve: undefined, lut: undefined, geo: undefined, masks: undefined }, 'reset'); break;
     }
   };
 
@@ -406,6 +501,16 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           onEnd={() => { geoStart.current = null; endGesture(); }} />
       </>}
     </>;
+  } else if (mode === 'mask') {
+    panelH = maskAdding || !curMask ? 262 : 330;
+    body = <MaskPanel masks={masks} maskId={curMask?.id ?? null} compId={curComp?.id ?? null} adding={maskAdding ?? (curMask ? null : 'new')} overlay={maskOverlay} brush={brush}
+      active={active} onActive={setActive} picking={maskPick} soon={(w) => showToast(t('develop.soonFeature', { what: t(w) }))}
+      onSelect={(m, c) => { setMaskId(m); setCompId(c); setMaskPick(false); }} onAdding={setMaskAdding} onCreate={createMask}
+      onMaskChange={(m, label, gk) => setMasks(masks.map((x) => (x.id === m.id ? m : x)), label, gk)}
+      onDeleteMask={(id) => { const next = masks.filter((m) => m.id !== id); setMasks(next, 'mask.delete'); const last = next[next.length - 1]; setMaskId(last?.id ?? null); setCompId(null); if (!next.length) setMaskAdding('new'); }}
+      onDuplicate={(id) => { const m = masks.find((x) => x.id === id); if (!m) return; const copy: Mask = { ...JSON.parse(JSON.stringify(m)), id: maskUid('m'), name: '' }; copy.components = copy.components.map((c: Mask['components'][number]) => ({ ...c, id: maskUid('c') })); setMasks([...masks, copy], 'mask.duplicate'); setMaskId(copy.id); setCompId(null); }}
+      onDeleteComp={(mId, cId) => { setMasks(masks.map((m) => (m.id === mId ? { ...m, components: m.components.filter((c) => c.id !== cId) } : m)), 'mask.deletePart'); setCompId(null); }}
+      onOverlay={setMaskOverlay} onBrush={setBrush} onPickFromPhoto={() => { void ensurePickImg(); setMaskPick((v) => !v); }} onEnd={endGesture} />;
   } else if (mode === 'presets') {
     panelH = 320;
     body = <PresetsPanel renderer={rendererReady} current={look} userVersion={userPresetsVersion} session={presetSession} lut={data.lut ? { name: data.lut.name, amount: data.lut.amount } : undefined}
@@ -511,6 +616,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const hideAll = !chrome;
   const inSub = mode === 'adjust' && sub !== null;
   const panelAway = (collapsed && mode !== 'crop') || !!pick;
+  const maskOverlayEl = mode === 'mask' && !maskAdding && curComp && !active ? ({ zoom }: { zoom: number; pinching: boolean }) => (
+    <MaskOverlay shape={curComp.shape.kind === 'linear' || curComp.shape.kind === 'radial' ? curComp.shape : null} zoom={zoom} toDisp={toDisp} toImg={toImg} cursor={cursor}
+      onChange={(sh) => updateComp(sh, 'mask.shape', `mask.${curComp.id}.shape`)} onEnd={endGesture} />
+  ) : undefined;
   const pickerOverlay = ({ zoom }: { zoom: number; pinching: boolean }) => pick && (
     <WbPicker x={pick.x} y={pick.y} zoom={zoom} rgb={pick.rgb} clipped={pick.clipped} labels={{ accept: t('wb.accept'), warn: t('wb.tooBright'), hint: t('wb.hint') }}
       onMove={(x, y) => pickAt(pick, x, y)} onAccept={() => endPick(true)} />
@@ -534,9 +643,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   return (
     <div className="app" style={{ display: 'block', padding: 0, background: '#000' }}>
       <div style={{ position: 'absolute', left: 0, right: 0, top: hideAll ? 0 : top, bottom: hideAll ? 0 : barsSpace, zIndex: 1 }}>
-        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll || panelAway ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'} overlay={pick ? pickerOverlay : undefined}>
+        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll || panelAway ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'} overlay={pick ? pickerOverlay : maskOverlayEl} paint={paintHandlers}>
           {cropView}
           <div style={{ position: 'absolute', left: 0, right: 0, top: 64, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
+            {maskPick && mode === 'mask' && <span className="chip" style={{ background: 'rgba(16,17,20,.86)', color: 'var(--volt)' }}>{t('mask.tapToPick')}</span>}
             {(holdOriginal || view.compare) && !active && <span className="chip" style={{ background: 'rgba(16,17,20,.86)', color: 'var(--bone)' }}>{t('develop.holdForOriginal')}</span>}
             {activeKey && (
               <div aria-live="polite" style={{ padding: '7px 14px', borderRadius: 'var(--radius-md)', background: 'rgba(16,17,20,.86)', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap' }}>
@@ -603,7 +713,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
             <button className="ed-mode" aria-label={t('develop.mode.presets')} aria-pressed={mode === 'presets' && !collapsed} data-current={mode === 'presets'} onClick={() => toggleMode('presets')}><IconPresets /><span className="lbl">{t('develop.mode.presets')}</span></button>
             <button className="ed-mode" aria-label={t('develop.mode.crop')} aria-pressed={false} onClick={() => { setCollapsed(false); cropEntry.current = geo; setCropTab('aspect'); setMode('crop'); setSub(null); }}><IconCrop /><span className="lbl">{t('develop.mode.cropShort')}</span></button>
             <button className="ed-mode" aria-label={t('develop.mode.adjust')} aria-pressed={mode === 'adjust' && !collapsed} data-current={mode === 'adjust'} onClick={() => toggleMode('adjust')}><IconAdjust /><span className="lbl">{t('develop.mode.adjust')}</span></button>
-            <button className="ed-mode soon" aria-label={t('develop.mode.mask')} onClick={() => soon('develop.mode.mask')}><IconMask /><span className="lbl">{t('develop.mode.maskShort')}</span></button>
+            <button className="ed-mode" aria-label={t('develop.mode.mask')} aria-pressed={mode === 'mask' && !collapsed} data-current={mode === 'mask'} onClick={() => toggleMode('mask')}><IconMask /><span className="lbl">{t('develop.mode.maskShort')}</span></button>
             <button className="ed-mode soon" aria-label={t('develop.mode.remove')} onClick={() => soon('develop.mode.remove')}><IconRemove /><span className="lbl">{t('develop.mode.remove')}</span></button>
           </nav>
           )}
@@ -633,8 +743,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       {sheet === 'export' && <ExportSheet name={project.name} busy={exportBusy} result={exportResult} onStart={startExport} onClose={() => setSheet(null)} />}
       {sheet === 'info' && asset && <InfoSheet output={isIdentityGeo(geo) ? undefined : outputSize(srcW, srcH, geo)} name={project.name} file={asset.name} mime={asset.mime} raw={!!isRaw} width={asset.width} height={asset.height} size={asset.size} created={project.created} onClose={() => setSheet(null)} />}
       {sheet === 'help' && <HelpSheet onClose={() => setSheet(null)} />}
-      {sheet === 'copy' && <CopySheet isChanged={(i) => itemChanged(i, params, !isIdentityCurve(data.curve), geo)} onCancel={() => setSheet(null)}
-        onCopy={(items) => { lsSet(LS.clip, pickSettings(items, params, data.curve, geo)); setSheet(null); showToast(t('menu.copied')); }} />}
+      {sheet === 'copy' && <CopySheet isChanged={(i) => itemChanged(i, params, !isIdentityCurve(data.curve), geo, masks.length > 0)} onCancel={() => setSheet(null)}
+        onCopy={(items) => { lsSet(LS.clip, pickSettings(items, params, data.curve, geo, masks)); setSheet(null); showToast(t('menu.copied')); }} />}
     </div>
   );
 }
