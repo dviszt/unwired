@@ -18,6 +18,7 @@
 | U²-Net-p model (subject / background selection) | 2020 weights, ONNX export | Apache 2.0 | https://github.com/xuebinqin/U-2-Net (ONNX: https://huggingface.co/BritishWerewolf/U-2-Netp) |
 | MediaPipe Selfie Multiclass Segmentation (people and their parts) | 256 × 256 float32, converted to ONNX | Apache 2.0 | https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter |
 | EfficientDet-Lite0 (MediaPipe object detector, telling people apart) | float32, converted to ONNX | Apache 2.0 | https://ai.google.dev/edge/mediapipe/solutions/vision/object_detector |
+| MediaPipe Face Detector (BlazeFace) and Face Mesh V2 (478 landmarks) | converted to ONNX | Apache 2.0 | https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker |
 | MI-GAN (object removal, Picsart AI Research) | pipeline v2 ONNX | MIT | https://github.com/Picsart-AI-Research/MI-GAN (ONNX: https://huggingface.co/andraniksargsyan/migan) |
 | DeepLabV3 MobileNetV2, ADE20K (sky selection) | TF model zoo 2018-12-03, converted to ONNX | Apache 2.0 | https://github.com/tensorflow/models/tree/master/research/deeplab |
 
@@ -26,3 +27,5 @@ downloaded only when an AI selection is first used, checked against a SHA-256 ha
 No photo data leaves the device.
 
 Development only: TypeScript (Apache 2.0), Vitest (MIT), Playwright (Apache 2.0).
+
+Optional: generative face looks use Google's Gemini API with the user's own API key (bring your own key); nothing is sent without an explicit confirmation.

@@ -1,6 +1,7 @@
 // Main-thread handle for the on-device AI worker (started on first use only).
 import AiWorker from './ai.worker?worker';
-import type { AiReply, PeopleGroup } from './ai.worker';
+import type { AiReply, PeopleGroup, Face } from './ai.worker';
+export type { Face };
 export type { PeopleGroup };
 import type { AiModel, NetModel } from './ai';
 import type { Renderer } from './renderer';
@@ -52,4 +53,9 @@ export function aiHeal(crop: { width: number; height: number; data: Uint8Array }
 /** Same as aiSelect, on given pixels (RGBA, ≤ 1024 px) instead of the develop renderer's photo. */
 export function aiSelectPixels(data: Uint8Array, width: number, height: number, model: AiModel, onProgress?: (p: AiProgress) => void, groups?: PeopleGroup[], token?: string) {
   return request<AiResult>({ type: 'run', model, groups, token, width, height, data }, [data.buffer], onProgress);
+}
+
+/** Faces with 478-point meshes (image px of the given pixels). */
+export function aiFaces(data: Uint8Array, width: number, height: number, onProgress?: (p: AiProgress) => void) {
+  return request<{ faces: Face[]; ms: number }>({ type: 'faces', width, height, data }, [data.buffer], onProgress);
 }

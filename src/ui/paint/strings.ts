@@ -2,7 +2,7 @@
 import { useLang } from '../../i18n';
 
 const hu = {
-  back: 'Galéria', actions: 'Műveletek', adjust: 'Korrekciók', select: 'Kijelölés', transform: 'Átalakítás', brush: 'Ecset', smudge: 'Maszatoló', eraser: 'Radír', layers: 'Rétegek', color: 'Szín', fill: 'Kitöltés',
+  face: 'Arc (FaceApp)', back: 'Galéria', actions: 'Műveletek', adjust: 'Korrekciók', select: 'Kijelölés', transform: 'Átalakítás', brush: 'Ecset', smudge: 'Maszatoló', eraser: 'Radír', layers: 'Rétegek', color: 'Szín', fill: 'Kitöltés',
   size: 'Méret', opacity: 'Átlátszatlanság', eyedrop: 'Színpipetta', undo: 'Visszavonás', redo: 'Újra',
   loading: 'Vászon betöltése…', saved: 'Mentve',
   layer: 'Réteg', newLayer: 'Új réteg', group: 'Csoportosítás', ungroup: 'Csoport bontása', duplicate: 'Kettőzés', delete: 'Törlés', mergeDown: 'Összevonás lefelé', flatten: 'Egybeolvasztás',
@@ -38,7 +38,7 @@ const hu = {
   quickShape: 'QuickShape', eyedropTip: 'Szín felvéve', filled: 'Kitöltve', nothingToFill: 'Itt nincs mit kitölteni', locked: 'A réteg zárolva van', notRaster: 'Erre a rétegre nem lehet festeni',
 };
 const en: typeof hu = {
-  back: 'Gallery', actions: 'Actions', adjust: 'Adjustments', select: 'Selection', transform: 'Transform', brush: 'Brush', smudge: 'Smudge', eraser: 'Eraser', layers: 'Layers', color: 'Colour', fill: 'Fill',
+  face: 'Face (FaceApp)', back: 'Gallery', actions: 'Actions', adjust: 'Adjustments', select: 'Selection', transform: 'Transform', brush: 'Brush', smudge: 'Smudge', eraser: 'Eraser', layers: 'Layers', color: 'Colour', fill: 'Fill',
   size: 'Size', opacity: 'Opacity', eyedrop: 'Eyedropper', undo: 'Undo', redo: 'Redo',
   loading: 'Loading canvas…', saved: 'Saved',
   layer: 'Layer', newLayer: 'New layer', group: 'Group', ungroup: 'Ungroup', duplicate: 'Duplicate', delete: 'Delete', mergeDown: 'Merge down', flatten: 'Flatten',

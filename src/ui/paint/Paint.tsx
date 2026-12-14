@@ -14,12 +14,13 @@ import { CanvasView, type CanvasHandle, type ToolInput, type View } from './Canv
 import { VBar, HSlider } from './PaintWidgets';
 import { LayersPanel, BrushPanel, ColorPanel, AdjustPanel, SelectBar, ActionsPanel, TextSheet, type SelTool } from './PaintPanels';
 import { TransformBox, type TransformState } from './TransformBox';
+import { FacePanel } from './FacePanel';
 import { useS } from './strings';
-import { IconBack, IconWrench, IconWand, IconSelect, IconMove, IconBrush, IconSmudge, IconEraser, IconLayers, IconUndo, IconRedo, IconPipette } from '../icons';
+import { IconBack, IconWrench, IconWand, IconSelect, IconMove, IconBrush, IconSmudge, IconEraser, IconLayers, IconUndo, IconRedo, IconPipette, IconSubject } from '../icons';
 import './paint.css';
 
 type Tool = PaintTool | 'select' | 'transform' | 'fill' | 'liquify' | 'gradient';
-type Panel = null | 'layers' | 'brushes' | 'color' | 'adjust' | 'actions' | 'text';
+type Panel = null | 'layers' | 'brushes' | 'color' | 'adjust' | 'actions' | 'text' | 'face';
 interface ToolCfg { brush: string; size: number; opacity: number }
 const LS = 'unwired.paint.v1';
 interface Prefs { cfg: Record<PaintTool, ToolCfg>; color: string; recent: string[]; pressureCurve: number; streamline: number | null; smudge: number; penOnly: boolean | null; tolerance: number; fuzz: number }
@@ -112,7 +113,7 @@ export function Paint() {
 
   // ---- tool input ----
   const input: ToolInput | null = useMemo(() => {
-    if (!doc || panel === 'text' || xf) return null;
+    if (!doc || panel === 'text' || panel === 'face' || xf) return null;
     if (pickFor) return {
       down: (s) => { const [r, g, b] = doc.sample(s.x, s.y); const hex = rgb2hex(r, g, b); if (pickFor === 'filter' && filter) setFilter({ ...filter, p: { ...filter.p, target: [r, g, b] } }); else setColor(hex); setPickFor(null); return false; },
       move: () => {}, up: () => {}, cancel: () => {}
@@ -450,6 +451,7 @@ export function Paint() {
         <button className="pt-tb" aria-label={S.back} onClick={() => void leave()}><IconBack /></button>
         <button className="pt-tb" aria-label={S.actions} aria-pressed={panel === 'actions'} onClick={() => setPanel(panel === 'actions' ? null : 'actions')}><IconWrench /></button>
         <button className="pt-tb" aria-label={S.adjust} aria-pressed={panel === 'adjust' || !!filter} onClick={() => setPanel(panel === 'adjust' ? null : 'adjust')}><IconWand /></button>
+        <button className="pt-tb" aria-label={S.face} aria-pressed={panel === 'face'} onClick={() => setPanel(panel === 'face' ? null : 'face')}><IconSubject /></button>
         {toolBtn('select', IconSelect, S.select)}
         <button id="pt-xf-btn" className="pt-tb" aria-label={S.transform} aria-pressed={tool === 'transform'} onClick={() => (xf ? endTransform(true) : startTransform())}><IconMove /></button>
         <span style={{ flex: 1 }} />
@@ -488,6 +490,7 @@ export function Paint() {
         onSymmetry={setSymmetry} onPenOnly={(v) => setPrefs((p) => ({ ...p, penOnly: v }))} onAddPhoto={() => fileIn.current?.click()}
         onAddText={() => { setTextEdit({ id: null, spec: newTextSpec() }); setPanel('text'); }}
         onFill={() => { setTool('fill'); setPanel(null); }} onLiquify={() => { setTool('liquify'); setPanel(null); }} onGradient={() => { setTool('gradient'); setPanel(null); }} onClose={() => setPanel(null)} onToast={showToast} onBusy={setBusy} />}
+      {panel === 'face' && <FacePanel doc={doc} onClose={() => setPanel(null)} onToast={showToast} onBusy={setBusy} onLayer={(id) => setActive(id)} />}
       {panel === 'text' && textEdit && <TextSheet spec={textEdit.spec} isNew={!textEdit.id} onSave={(s) => saveText(textEdit.id, s)} onClose={() => { setTextEdit(null); setPanel(null); }} />}
 
       {xf && (

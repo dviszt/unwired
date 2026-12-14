@@ -1,3 +1,4 @@
+import { geminiKey, setGeminiKey, testKey } from '../engine/gemini';
 import { useEffect, useState } from 'react';
 import { useApp } from '../commands/store';
 import { useLang, useT, formatBytes } from '../i18n';
@@ -7,10 +8,10 @@ import type { DeviceCaps } from '../util/caps';
 import { IconBack } from './icons';
 
 export const SPLASH_KEY = 'unwired.splash';
-export const VERSION = '2.1.0';
+export const VERSION = '2.2.0';
 const LICENSES: [string, string][] = [
   ['React', 'MIT'], ['Zustand', 'MIT'], ['Workbox', 'MIT'], ['Vite', 'MIT'],
-  ['Inter', 'SIL OFL 1.1'], ['Unbounded', 'SIL OFL 1.1'], ['JetBrains Mono', 'SIL OFL 1.1'], ['libraw-wasm', 'ISC'], ['LibRaw', 'LGPL 2.1 / CDDL 1.0'], ['ONNX Runtime Web', 'MIT'], ['U²-Net-p', 'Apache 2.0'], ['DeepLabV3 (TF models)', 'Apache 2.0'], ['MediaPipe Selfie Multiclass', 'Apache 2.0'], ['MI-GAN (Picsart)', 'MIT'], ['EfficientDet-Lite0', 'Apache 2.0'], ['ag-psd', 'MIT'], ['mp4-muxer', 'MIT']
+  ['Inter', 'SIL OFL 1.1'], ['Unbounded', 'SIL OFL 1.1'], ['JetBrains Mono', 'SIL OFL 1.1'], ['libraw-wasm', 'ISC'], ['LibRaw', 'LGPL 2.1 / CDDL 1.0'], ['ONNX Runtime Web', 'MIT'], ['U²-Net-p', 'Apache 2.0'], ['DeepLabV3 (TF models)', 'Apache 2.0'], ['MediaPipe Selfie Multiclass', 'Apache 2.0'], ['MI-GAN (Picsart)', 'MIT'], ['EfficientDet-Lite0', 'Apache 2.0'], ['MediaPipe Face Mesh', 'Apache 2.0'], ['ag-psd', 'MIT'], ['mp4-muxer', 'MIT']
 ];
 
 export function Settings({ caps }: { caps: DeviceCaps | null }) {
@@ -58,6 +59,8 @@ export function Settings({ caps }: { caps: DeviceCaps | null }) {
           </div>
         </section>
 
+        <GeminiSection lang={t.lang} />
+
         <section>
           <h2 className="label-mono" style={{ marginBottom: 4 }}>{t('settings.storage')}</h2>
           {est && row(t('settings.storage'), t('settings.storage.used', { used: formatBytes(t.lang, est.usage), quota: formatBytes(t.lang, est.quota) }))}
@@ -89,5 +92,22 @@ export function Settings({ caps }: { caps: DeviceCaps | null }) {
         </section>
       </div>
     </div>
+  );
+}
+
+function GeminiSection({ lang }: { lang: string }) {
+  const hu = lang !== 'en';
+  const [has, setHas] = useState(!!geminiKey());
+  const [v, setV] = useState('');
+  const [msg, setMsg] = useState('');
+  return (
+    <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <h2 className="label-mono">Gemini API</h2>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>{hu ? 'Saját kulccsal használható AI-arcátalakításokhoz (kor, nem, mosoly, frizura…). Kulcs: aistudio.google.com/apikey. A Google AI Pro előfizetés önmagában nem ad API-hozzáférést: kapcsold be a számlázást a kulcs projektjében; a Pro-hoz járó havi Google Cloud kredit fedezheti. A kulcs csak ezen az eszközön tárolódik, és csak a Google API-jához kerül.' : 'Your own key for AI face looks (age, gender, smile, hairstyle…). Get one at aistudio.google.com/apikey. A Google AI Pro subscription alone gives no API access: turn on billing for the key\'s project; the monthly Google Cloud credit that comes with Pro can cover it. The key stays on this device and is sent only to Google\'s API.'}</p>
+      {has ? <div className="opt-row"><span className="muted" style={{ flex: 1, fontSize: 13 }}>{hu ? 'Kulcs megadva' : 'Key saved'} ✓</span><button className="btn btn-secondary" onClick={() => { setGeminiKey(''); setHas(false); setMsg(''); }}>{hu ? 'Kulcs törlése' : 'Remove key'}</button></div>
+        : <div className="opt-row"><input type="password" autoComplete="off" placeholder="AIza…" value={v} onChange={(e) => setV(e.target.value.trim())} style={{ flex: 1, height: 44, borderRadius: 10, border: '1px solid #3a3e46', background: '#101114', color: 'var(--bone)', padding: '0 10px' }} />
+          <button className="btn btn-primary" disabled={v.length < 20} onClick={async () => { setGeminiKey(v); try { const m = await testKey(); setHas(true); setV(''); setMsg((hu ? 'Működik: ' : 'Works: ') + m); } catch (e) { setGeminiKey(''); setMsg(String((e as Error).message)); } }}>{hu ? 'Mentés' : 'Save'}</button></div>}
+      {msg && <p className="muted" style={{ margin: 0, fontSize: 12 }}>{msg}</p>}
+    </section>
   );
 }

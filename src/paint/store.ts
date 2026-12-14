@@ -66,8 +66,10 @@ export async function savePaint(p: Project, doc: PaintDoc): Promise<Project> {
   // forget files of layers that are gone
   const live = new Set(meta.layers.flatMap((l) => [l.id, ...(l.mask ? [l.id + '.mask'] : [])]));
   for (const k of Object.keys(rev)) if (!live.has(k)) { old.push(file(k, rev[k])); delete rev[k]; }
-  doc.meta = { ...meta, rev };
-  const next: Project = { ...p, modified: Date.now(), settings: { ...p.settings, paint: doc.meta }, compositions: [{ ...p.compositions[0], width: meta.width, height: meta.height }] };
+  // only the revision table changes here: the layer list may have changed while the files were written
+  doc.meta = { ...doc.meta, rev: { ...doc.meta.rev, ...rev } };
+  for (const k of Object.keys(doc.meta.rev)) if (!(k in rev) && !live.has(k)) delete doc.meta.rev[k];
+  const next: Project = { ...p, modified: Date.now(), settings: { ...p.settings, paint: { ...meta, rev } }, compositions: [{ ...p.compositions[0], width: meta.width, height: meta.height }] };
   await storage.saveProject(next);
   for (const f of old) await storage.removeAsset(p.id, f);
   // thumbnail

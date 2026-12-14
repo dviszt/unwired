@@ -3,7 +3,7 @@
 
 import type { AiModel, PersonPart } from '../doc/masks';
 export type { AiModel };
-export type NetModel = 'subject' | 'sky' | 'people' | 'detect' | 'remove';
+export type NetModel = 'subject' | 'sky' | 'people' | 'detect' | 'faceDetect' | 'faceMesh' | 'remove';
 
 export interface ModelInfo { file: string; bytes: number; sha256: string }
 /** Bundled with the app (served from our own origin) and fetched only on first use. */
@@ -12,6 +12,8 @@ export const MODELS: Record<NetModel, ModelInfo> = {
   sky: { file: 'models/sky-deeplabv3-mnv2-ade20k.onnx', bytes: 9196056, sha256: '49f8e244f5b3aec845a9c98f51f25e379e051fea70a484416a609dc90a05110e' },
   people: { file: 'models/people-selfie-multiclass.onnx', bytes: 16454482, sha256: '2be0ccb597f392cffb2c4c93cb379df8149fdc1a969a0a3fe86da864e096918c' },
   detect: { file: 'models/people-detector-efficientdet-lite0.onnx', bytes: 13455613, sha256: '8dbb51a28ed80611740c3bbc2a50054ef4e2dfd24111ac3b5be706b873f84d1f' },
+  faceDetect: { file: 'models/face-detector-blazeface.onnx', bytes: 418454, sha256: '7ff660306c823b3206516fcc0980ddb917349faa1b164a740d517fd191c9d0cb' },
+  faceMesh: { file: 'models/face-landmarks-478.onnx', bytes: 4920995, sha256: 'aa854703b41b1a54529b6514380299267a8cd9791bed4dd6ac1c5512c74b83d8' },
   remove: { file: 'models/remove-migan-512.onnx', bytes: 28079181, sha256: '6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b' }
 };
 export const netOf = (m: AiModel): NetModel => (m === 'sky' ? 'sky' : m === 'people' ? 'people' : 'subject');
@@ -287,4 +289,29 @@ export function personWeight(labels: Int16Array, S: number, ids: number[], W: nu
   const out = new Float32Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = sample(g, S, S, ((x + 0.5) * S) / W - 0.5, ((y + 0.5) * S) / H - 0.5);
   return out;
+}
+
+// ---- faces (MediaPipe BlazeFace short range + Face Mesh 478 landmarks, Apache 2.0) ----
+let faceAnchors: Float32Array | null = null;
+export function blazeAnchors(): Float32Array {
+  if (faceAnchors) return faceAnchors;
+  const a: number[] = [];
+  for (const [st, n] of [[8, 2], [16, 6]]) { const f = 128 / st; for (let y = 0; y < f; y++) for (let x = 0; x < f; x++) for (let i = 0; i < n; i++) a.push((x + 0.5) / f, (y + 0.5) / f); }
+  return (faceAnchors = new Float32Array(a));
+}
+export interface FaceBox { score: number; cx: number; cy: number; w: number; h: number; re: [number, number]; le: [number, number] } // in the detector's 0…1 square
+/** Decodes BlazeFace output (regressors [896,16], logits [896]) with non-maximum suppression. */
+export function decodeFaces(reg: Float32Array, logit: Float32Array, minScore = 0.55): FaceBox[] {
+  const A = blazeAnchors(), out: FaceBox[] = [];
+  for (let i = 0; i < 896; i++) {
+    const s = 1 / (1 + Math.exp(-Math.max(-80, Math.min(80, logit[i]))));
+    if (s < minScore) continue;
+    const r = i * 16, ax = A[i * 2], ay = A[i * 2 + 1];
+    out.push({ score: s, cx: reg[r] / 128 + ax, cy: reg[r + 1] / 128 + ay, w: reg[r + 2] / 128, h: reg[r + 3] / 128, re: [reg[r + 4] / 128 + ax, reg[r + 5] / 128 + ay], le: [reg[r + 6] / 128 + ax, reg[r + 7] / 128 + ay] });
+  }
+  out.sort((a, b) => b.score - a.score);
+  const keep: FaceBox[] = [];
+  const iou = (a: FaceBox, b: FaceBox) => { const ix = Math.max(0, Math.min(a.cx + a.w / 2, b.cx + b.w / 2) - Math.max(a.cx - a.w / 2, b.cx - b.w / 2)), iy = Math.max(0, Math.min(a.cy + a.h / 2, b.cy + b.h / 2) - Math.max(a.cy - a.h / 2, b.cy - b.h / 2)), i = ix * iy; return i / (a.w * a.h + b.w * b.h - i + 1e-9); };
+  for (const f of out) if (keep.every((k) => iou(k, f) < 0.3)) keep.push(f);
+  return keep;
 }

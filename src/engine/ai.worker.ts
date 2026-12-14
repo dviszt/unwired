@@ -2,17 +2,20 @@
 // On-device selection worker. The models and the ONNX Runtime WebAssembly come from the app's own origin (no third-party
 // requests, nothing leaves the phone); each model is checked against its SHA-256 before it is used.
 import * as ort from 'onnxruntime-web/wasm';
-import { MODELS, netOf, subjectInput, subjectOutput, skyInput, skyOutput, peopleInput, peopleOutput, findPersons, personWeight, detectInput, decodePeople, type PersonBox, greyOf, finishMask, type AiModel, type NetModel } from './ai';
+import { MODELS, netOf, subjectInput, subjectOutput, skyInput, skyOutput, peopleInput, peopleOutput, findPersons, personWeight, detectInput, decodePeople, decodeFaces, type PersonBox, type FaceBox, greyOf, finishMask, type AiModel, type NetModel } from './ai';
 import { PERSON_PARTS, type PersonPart } from '../doc/masks';
 import { dilate, feather, findSource, healPatch, type HealMode } from './heal';
 
 export type AiRequest = { type: 'run'; reqId: number; base: string; model: AiModel; groups?: PeopleGroup[]; token?: string; width: number; height: number; data: Uint8Array };
 export interface PeopleGroup { parts: PersonPart[]; persons?: number[] }
 export type InpaintRequest = { type: 'inpaint'; reqId: number; base: string; width: number; height: number; data: Uint8Array; hole: Uint8Array };
+export type FaceRequest = { type: 'faces'; reqId: number; base: string; width: number; height: number; data: Uint8Array };
+export interface Face { score: number; box: [number, number, number, number]; pts: number[] } // image px; pts = 478 × (x, y)
 export type HealRequest = { type: 'heal'; reqId: number; base: string; mode: HealMode; offset?: [number, number]; width: number; height: number; data: Uint8Array; hole: Uint8Array };
 export type AiReply =
   | { type: 'progress'; reqId: number; phase: 'download' | 'run'; done: number; total: number; net?: NetModel }
   | { type: 'done'; reqId: number; width: number; height: number; image: string; coverage: number; images: { image: string; coverage: number }[]; persons?: (PersonBox & { thumb: string })[]; ms: number }
+  | { type: 'faces'; reqId: number; faces: Face[]; ms: number }
   | { type: 'inpainted'; reqId: number; x: number; y: number; w: number; h: number; image: string; dx?: number; dy?: number; ms: number }
   | { type: 'error'; reqId: number; message: string };
 
@@ -159,12 +162,67 @@ async function heal(m: HealRequest) {
   post({ type: 'inpainted', reqId: m.reqId, x: p.x, y: p.y, w: p.w, h: p.h, image, dx: Math.round(dx), dy: Math.round(dy), ms: performance.now() - t0 });
 }
 
-self.onmessage = (e: MessageEvent<AiRequest | InpaintRequest | HealRequest>) => {
+/** Finds faces and their 478-point meshes. Small faces are caught by also looking at overlapping tiles. */
+async function faces(m: FaceRequest) {
+  const t0 = performance.now(), { width: W, height: H, data } = m;
+  const det = await session('faceDetect', m.reqId), mesh = await session('faceMesh', m.reqId);
+  post({ type: 'progress', reqId: m.reqId, phase: 'run', done: 0, total: 1 });
+  const src = new OffscreenCanvas(W, H); src.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data.buffer.slice(0)), W, H), 0, 0);
+  const sq = new OffscreenCanvas(128, 128), sg = sq.getContext('2d', { willReadFrequently: true })!;
+  type Cand = { score: number; cx: number; cy: number; size: number; ang: number };
+  const cands: Cand[] = [];
+  const runDet = async (x0: number, y0: number, S: number) => {
+    sg.fillStyle = '#000'; sg.fillRect(0, 0, 128, 128);
+    sg.drawImage(src, x0, y0, S, S, 0, 0, 128, 128);
+    const px = sg.getImageData(0, 0, 128, 128).data, t = new Float32Array(128 * 128 * 3);
+    for (let i = 0, j = 0; i < 128 * 128; i++, j += 4) { t[i * 3] = px[j] / 127.5 - 1; t[i * 3 + 1] = px[j + 1] / 127.5 - 1; t[i * 3 + 2] = px[j + 2] / 127.5 - 1; }
+    const r = await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', t, [1, 128, 128, 3]) });
+    const reg = Object.values(r).find((x) => x.dims[2] === 16)!, cls = Object.values(r).find((x) => x.dims[2] === 1)!;
+    for (const f of decodeFaces(reg.data as Float32Array, cls.data as Float32Array) as FaceBox[]) {
+      const ex = x0 + f.re[0] * S, ey = y0 + f.re[1] * S, lx = x0 + f.le[0] * S, ly = y0 + f.le[1] * S;
+      cands.push({ score: f.score, cx: x0 + f.cx * S, cy: y0 + f.cy * S, size: Math.max(f.w, f.h) * S, ang: Math.atan2(ly - ey, lx - ex) });
+    }
+  };
+  const L = Math.max(W, H);
+  await runDet((W - L) / 2, (H - L) / 2, L);
+  for (const n of [2, 3]) { const S = Math.max(W, H) / n * 1.3; for (let iy = 0; iy < n; iy++) for (let ix = 0; ix < n; ix++) await runDet(ix * (W - S) / Math.max(1, n - 1), iy * (H - S) / Math.max(1, n - 1), S); }
+  cands.sort((a, b) => b.score - a.score);
+  const picked: Cand[] = [];
+  for (const c of cands) if (picked.every((p) => Math.hypot(p.cx - c.cx, p.cy - c.cy) > Math.max(p.size, c.size) * 0.5)) picked.push(c);
+  const out: Face[] = [];
+  const crop = new OffscreenCanvas(256, 256), cg = crop.getContext('2d', { willReadFrequently: true })!;
+  for (const c of picked.slice(0, 8)) {
+    // crop rotated so the eyes are level, 1.5 × the face box
+    const size = c.size * 1.5, k = size / 256, cs = Math.cos(c.ang), sn = Math.sin(c.ang);
+    cg.setTransform(1, 0, 0, 1, 0, 0); cg.fillStyle = '#000'; cg.fillRect(0, 0, 256, 256);
+    // crop px (u,v) → image: c + R·((u-128)k, (v-128)k); canvas needs image → crop: inverse
+    const ia = cs / k, ib = -sn / k, ic = sn / k, id = cs / k;
+    cg.setTransform(ia, ib, ic, id, 128 - (ia * c.cx + ic * c.cy), 128 - (ib * c.cx + id * c.cy));
+    cg.drawImage(src, 0, 0);
+    cg.setTransform(1, 0, 0, 1, 0, 0);
+    const px = cg.getImageData(0, 0, 256, 256).data, t = new Float32Array(256 * 256 * 3);
+    for (let i = 0, j = 0; i < 256 * 256; i++, j += 4) { t[i * 3] = px[j] / 255; t[i * 3 + 1] = px[j + 1] / 255; t[i * 3 + 2] = px[j + 2] / 255; }
+    const r = await mesh.run({ [mesh.inputNames[0]]: new ort.Tensor('float32', t, [1, 256, 256, 3]) });
+    const vals = Object.values(r), lm = vals.find((x) => x.data.length === 1434)!.data as Float32Array, pres = (vals.find((x) => x.data.length === 1 && x.dims.length === 4) ?? vals.find((x) => x.data.length === 1))!.data as Float32Array;
+    if (pres[0] < 0) continue;
+    const pts: number[] = [];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < 478; i++) {
+      const u = (lm[i * 3] - 128) * k, v = (lm[i * 3 + 1] - 128) * k, X = c.cx + u * cs - v * sn, Y = c.cy + u * sn + v * cs;
+      pts.push(X, Y); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
+    }
+    out.push({ score: c.score, box: [x0, y0, x1 - x0, y1 - y0], pts });
+  }
+  out.sort((a, b) => a.box[0] - b.box[0]);
+  post({ type: 'faces', reqId: m.reqId, faces: out, ms: performance.now() - t0 });
+}
+
+self.onmessage = (e: MessageEvent<AiRequest | InpaintRequest | HealRequest | FaceRequest>) => {
   const m = e.data;
-  if (m?.type !== 'run' && m?.type !== 'inpaint' && m?.type !== 'heal') return;
+  if (m?.type !== 'run' && m?.type !== 'inpaint' && m?.type !== 'heal' && m?.type !== 'faces') return;
   // only ever load from our own origin
   const b = new URL(m.base, self.location.href);
   if (b.origin !== self.location.origin) { post({ type: 'error', reqId: m.reqId, message: 'origin' }); return; }
   base = b.href.endsWith('/') ? b.href : b.href + '/';
-  (m.type === 'run' ? run(m) : m.type === 'heal' ? heal(m) : inpaint(m)).catch((err) => post({ type: 'error', reqId: m.reqId, message: err instanceof Error ? err.message : String(err) }));
+  (m.type === 'run' ? run(m) : m.type === 'heal' ? heal(m) : m.type === 'faces' ? faces(m) : inpaint(m)).catch((err) => post({ type: 'error', reqId: m.reqId, message: err instanceof Error ? err.message : String(err) }));
 };
