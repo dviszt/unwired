@@ -256,5 +256,7 @@
   "copy.item.crop": "Vágás",
   "copy.item.orient": "Forgatás és tükrözés",
   "info.cropped": "Vágott méret",
-  "help.crop": "Vágásnál húzd a sarkokat vagy az éleket; a keretet belül megfogva mozgathatod."
+  "help.crop": "Vágásnál húzd a sarkokat vagy az éleket; a keretet belül megfogva mozgathatod.",
+  "crop.cancel": "Vágás elvetése",
+  "crop.accept": "Vágás elfogadása"
 }

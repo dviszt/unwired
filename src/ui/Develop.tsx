@@ -24,7 +24,7 @@ import { IDENTITY_GEO, ASPECTS, sanitizeGeo, isIdentityGeo, fitCrop, cropForAspe
 import { CopySheet, pickSettings, itemChanged } from './CopySheet';
 import { EditorMenu, InfoSheet, HelpSheet, type ViewOptions } from './EditorMenu';
 import { IconBack, IconUndo, IconRedo, IconAuto, IconSun, IconThermo, IconEffects, IconDetail, IconOptics, IconPresets, IconCrop, IconAdjust, IconMask, IconRemove,
-  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconBalance, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset } from './icons';
+  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconBalance, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset, IconCheck } from './icons';
 
 type Mode = 'presets' | 'crop' | 'adjust';
 type Cat = 'light' | 'color' | 'effects' | 'detail' | 'optics';
@@ -102,6 +102,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     return o.w / o.h;
   })();
   const geoStart = useRef<Geometry | null>(null);
+  const cropEntry = useRef<Geometry>(IDENTITY_GEO); // geometry when crop mode was opened, for ✕
   const setGeo = (g: Geometry, label: string, gestureKey?: string) => setLook({}, { geo: isIdentityGeo(g) ? undefined : g }, label, gestureKey);
   const budget = budgetFor(caps?.tier ?? 'mid');
   const clip = useMemo(() => lsGet<{ params: Partial<BasicParams>; curve?: Curve | null; hasCurve?: boolean; geo?: Partial<Geometry> }>(LS.clip), [menu]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -435,15 +436,25 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       </div>
 
       <header className="ed-top" style={{ ...fade, ...dim }}>
-        <button className="icon-btn" aria-label={t('common.back')} onClick={() => void leave()}><IconBack /></button>
+        {mode === 'crop'
+          ? <button className="icon-btn" aria-label={t('crop.cancel')} onClick={() => {
+              const g = cropEntry.current;
+              if (JSON.stringify(g) !== JSON.stringify(geo)) setGeo(g, 'geo.cancel');
+              setActive(null); setMode('adjust');
+            }} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
+          : <button className="icon-btn" aria-label={t('common.back')} onClick={() => void leave()}><IconBack /></button>}
         <h1 style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{project.name}</h1>
         <span style={{ flex: 1 }} />
         {readOnly && <span className="chip">read-only</span>}
         {save === 'error' && <span className="chip" style={{ color: 'var(--flare-text)' }}>{t('error.generic')}</span>}
         <button className="icon-btn" aria-label={t('common.undo')} disabled={!canUndo} onClick={undo}><IconUndo /></button>
         {canRedo && <button className="icon-btn" aria-label={t('common.redo')} onClick={redo}><IconRedo /></button>}
-        <button className="icon-btn export" aria-label={t('export.title')} disabled={!!loading} onClick={() => { setExportResult(null); setSheet('export'); }}><IconDownload /></button>
-        <button className="icon-btn" aria-label={t('menu.title')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><IconMoreV /></button>
+        {mode === 'crop' ? (
+          <button className="icon-btn" aria-label={t('crop.accept')} onClick={() => { setActive(null); setMode('adjust'); }} style={{ color: 'var(--volt)' }}><IconCheck /></button>
+        ) : <>
+          <button className="icon-btn export" aria-label={t('export.title')} disabled={!!loading} onClick={() => { setExportResult(null); setSheet('export'); }}><IconDownload /></button>
+          <button className="icon-btn" aria-label={t('menu.title')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><IconMoreV /></button>
+        </>}
       </header>
 
       <div key={`${mode}-${cat}-${sub ?? ''}`} className={'ed-panel' + (active ? ' focus' : '')} style={{ bottom: barsSpace, height: panelH, zIndex: 2, transition: 'opacity .18s', opacity: hideAll ? 0 : 1, pointerEvents: hideAll ? 'none' : undefined }}>
@@ -465,7 +476,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           )}
           <nav className="ed-modes" aria-label={t('workspace.develop')}>
             <button className="ed-mode" aria-label={t('develop.mode.presets')} aria-pressed={mode === 'presets'} onClick={() => setMode('presets')}><IconPresets /></button>
-            <button className="ed-mode" aria-label={t('develop.mode.crop')} aria-pressed={mode === 'crop'} onClick={() => { setMode('crop'); setSub(null); }}><IconCrop /></button>
+            <button className="ed-mode" aria-label={t('develop.mode.crop')} aria-pressed={mode === 'crop'} onClick={() => { if (mode !== 'crop') { cropEntry.current = geo; setMode('crop'); setSub(null); } }}><IconCrop /></button>
             <button className="ed-mode" aria-label={t('develop.mode.adjust')} aria-pressed={mode === 'adjust'} onClick={() => setMode('adjust')}><IconAdjust /></button>
             <button className="ed-mode soon" aria-label={t('develop.mode.mask')} onClick={() => soon('develop.mode.mask')}><IconMask /></button>
             <button className="ed-mode soon" aria-label={t('develop.mode.remove')} onClick={() => soon('develop.mode.remove')}><IconRemove /></button>
