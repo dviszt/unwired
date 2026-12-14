@@ -327,5 +327,16 @@
   "mask.tab.brush": "Ecset",
   "mask.tapToPick": "Koppints a képre a kiválasztáshoz",
   "help.mask": "Maszk: ecsettel egy ujjal fess, két ujjal nagyíts. A szemmel ki-be kapcsolod a piros átfedést.",
-  "copy.item.masks": "Maszkok"
+  "copy.item.masks": "Maszkok",
+  "mask.settings": "Beállítások",
+  "mask.soonShort": "hamarosan",
+  "mask.create": "Új maszk létrehozása",
+  "mask.kind.background": "Háttér",
+  "mask.int": "Metszet",
+  "mask.opAdd": "hozzáadva",
+  "mask.opSub": "kivonva",
+  "mask.opInt": "metszet",
+  "mask.cancel": "Maszkolás elvetése",
+  "mask.accept": "Maszkolás kész",
+  "develop.mode.maskTitle": "Maszkolás"
 }

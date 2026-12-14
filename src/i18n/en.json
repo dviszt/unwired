@@ -327,5 +327,16 @@
   "mask.tab.brush": "Brush",
   "mask.tapToPick": "Tap the photo to pick",
   "help.mask": "Masks: paint with one finger, zoom with two. The eye toggles the red overlay.",
-  "copy.item.masks": "Masks"
+  "copy.item.masks": "Masks",
+  "mask.settings": "Settings",
+  "mask.soonShort": "soon",
+  "mask.create": "Create new mask",
+  "mask.kind.background": "Background",
+  "mask.int": "Intersect",
+  "mask.opAdd": "added",
+  "mask.opSub": "subtracted",
+  "mask.opInt": "intersected",
+  "mask.cancel": "Discard masking",
+  "mask.accept": "Done masking",
+  "develop.mode.maskTitle": "Masking"
 }

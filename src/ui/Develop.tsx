@@ -21,7 +21,7 @@ import { ColorWheel } from './ColorWheel';
 import { PresetsPanel, saveLookAsPreset, type LookState } from './PresetsPanel';
 import { CropView, type CanvasLayout } from './CropView';
 import { WbPicker } from './WbPicker';
-import { MaskPanel, type BrushTool } from './MaskPanel';
+import { MaskRail, ToolRail, NewMaskSheet, MaskOptionsSheet, MaskSliders, type BrushTool, type MaskCat, type ToolKey } from './MaskUI';
 import { MaskOverlay } from './MaskOverlay';
 import { newMask, newShape, mid as maskUid, sanitizeMasks, type Mask, type Op, type Shape } from '../doc/masks';
 import { apply as applyAff, invert as invertAff, outputToSource } from '../engine/geometry';
@@ -30,7 +30,7 @@ import { IDENTITY_GEO, ASPECTS, sanitizeGeo, isIdentityGeo, fitCrop, cropForAspe
 import { CopySheet, pickSettings, itemChanged } from './CopySheet';
 import { EditorMenu, InfoSheet, HelpSheet, type ViewOptions } from './EditorMenu';
 import { IconBack, IconUndo, IconRedo, IconAuto, IconSun, IconThermo, IconEffects, IconDetail, IconOptics, IconPresets, IconCrop, IconAdjust, IconMask, IconRemove,
-  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset, IconCheck, IconPipette } from './icons';
+  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset, IconCheck, IconPipette, IconEye, IconEyeOff } from './icons';
 
 type Mode = 'presets' | 'crop' | 'adjust' | 'mask';
 type Cat = 'light' | 'color' | 'effects' | 'detail' | 'optics';
@@ -118,6 +118,11 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [maskId, setMaskId] = useState<string | null>(null);
   const [compId, setCompId] = useState<string | null>(null);
   const [maskAdding, setMaskAdding] = useState<Op | 'new' | null>(null);
+  const [maskCat, setMaskCat] = useState<MaskCat | null>(null);   // local sliders open only for a tapped category
+  const [maskSheet, setMaskSheet] = useState(false);              // the selected mask's options
+  const [toolOpen, setToolOpen] = useState<ToolKey | null>(null);
+  const [pill, setPill] = useState<{ label: string; value: string } | null>(null);
+  const maskEntry = useRef<Mask[] | undefined>(undefined);
   const [maskOverlay, setMaskOverlay] = useState(true);
   const [brush, setBrush] = useState<BrushTool>({ size: 25, feather: 60, flow: 100, erase: false });
   const [maskPick, setMaskPick] = useState(false);
@@ -252,12 +257,12 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       const m = newMask(kind, srcW, srcH);
       setMasks([...masks, m], 'mask.new'); setMaskId(m.id); setCompId(m.components[0].id);
     }
-    setMaskAdding(null); setMaskPick(false);
+    setMaskAdding(null); setMaskPick(false); setMaskCat(null); setToolOpen(null);
     if (kind === 'luma' || kind === 'color') void ensurePickImg();
   };
   const ensurePickImg = async () => { if (!pickImg.current && renderer.current) pickImg.current = await renderer.current.pickSource(480, look.geo); return pickImg.current; };
   const brushRadius = 0.01 + Math.pow(brush.size / 100, 1.6) * 0.24; // image units
-  const paintHandlers = mode === 'mask' && !maskAdding && curMask && curComp && (maskPick || curComp.shape.kind === 'brush') ? {
+  const paintHandlers = mode === 'mask' && !maskAdding && !maskSheet && curMask && curComp && (maskPick || curComp.shape.kind === 'brush') ? {
     down: (x: number, y: number) => {
       if (maskPick) { void pickFromPhoto(x, y); return; }
       if (curComp.shape.kind !== 'brush') return;
@@ -308,10 +313,19 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     }
   };
 
+  const leaveMask = (keep: boolean) => {
+    if (!keep && JSON.stringify(maskEntry.current ?? []) !== JSON.stringify(data.masks ?? [])) setLook({}, { masks: maskEntry.current }, 'mask.cancel');
+    setMaskAdding(null); setMaskSheet(false); setMaskCat(null); setToolOpen(null); setMaskPick(false); setActive(null); setMode('adjust');
+  };
+  const deleteMask = (id: string) => {
+    const next = masks.filter((m) => m.id !== id); setMasks(next, 'mask.delete');
+    const last = next[next.length - 1]; setMaskId(last?.id ?? null); setCompId(null); setMaskSheet(false); if (!next.length) setMaskAdding('new');
+  };
+  const deleteComp = (mId: string, cId: string) => { setMasks(masks.map((m) => (m.id === mId ? { ...m, components: m.components.filter((c) => c.id !== cId) } : m)), 'mask.deletePart'); setCompId(null); };
   const toggleMode = (m: Mode) => {
     if (mode === m) { setCollapsed((c) => !c); setSub(null); return; }
     setCollapsed(false); setMode(m);
-    if (m === 'mask') { setSub(null); if (!masks.length) setMaskAdding('new'); else if (!curMask) { const last = masks[masks.length - 1]; setMaskId(last.id); setCompId(last.components[0].id); } }
+    if (m === 'mask') { setSub(null); setMaskCat(null); setMaskSheet(false); setToolOpen(null); maskEntry.current = data.masks; if (!masks.length) setMaskAdding('new'); else if (!curMask) { const last = masks[masks.length - 1]; setMaskId(last.id); setCompId(last.components[0].id); } }
   };
   // ---- white balance ----
   const wbLabel = params.temperature === 0 && params.tint === 0 ? t('wb.asShot')
@@ -502,15 +516,9 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       </>}
     </>;
   } else if (mode === 'mask') {
-    panelH = maskAdding || !curMask ? 262 : 330;
-    body = <MaskPanel masks={masks} maskId={curMask?.id ?? null} compId={curComp?.id ?? null} adding={maskAdding ?? (curMask ? null : 'new')} overlay={maskOverlay} brush={brush}
-      active={active} onActive={setActive} picking={maskPick} soon={(w) => showToast(t('develop.soonFeature', { what: t(w) }))}
-      onSelect={(m, c) => { setMaskId(m); setCompId(c); setMaskPick(false); }} onAdding={setMaskAdding} onCreate={createMask}
-      onMaskChange={(m, label, gk) => setMasks(masks.map((x) => (x.id === m.id ? m : x)), label, gk)}
-      onDeleteMask={(id) => { const next = masks.filter((m) => m.id !== id); setMasks(next, 'mask.delete'); const last = next[next.length - 1]; setMaskId(last?.id ?? null); setCompId(null); if (!next.length) setMaskAdding('new'); }}
-      onDuplicate={(id) => { const m = masks.find((x) => x.id === id); if (!m) return; const copy: Mask = { ...JSON.parse(JSON.stringify(m)), id: maskUid('m'), name: '' }; copy.components = copy.components.map((c: Mask['components'][number]) => ({ ...c, id: maskUid('c') })); setMasks([...masks, copy], 'mask.duplicate'); setMaskId(copy.id); setCompId(null); }}
-      onDeleteComp={(mId, cId) => { setMasks(masks.map((m) => (m.id === mId ? { ...m, components: m.components.filter((c) => c.id !== cId) } : m)), 'mask.deletePart'); setCompId(null); }}
-      onOverlay={setMaskOverlay} onBrush={setBrush} onPickFromPhoto={() => { void ensurePickImg(); setMaskPick((v) => !v); }} onEnd={endGesture} />;
+    panelH = maskCat === 'detail' ? 140 : 196;
+    body = curMask && maskCat ? <MaskSliders mask={curMask} cat={maskCat} active={active} onActive={setActive} onEnd={endGesture}
+      onMask={(m, label, gk) => setMasks(masks.map((x) => (x.id === m.id ? m : x)), label, gk)} /> : <></>;
   } else if (mode === 'presets') {
     panelH = 320;
     body = <PresetsPanel renderer={rendererReady} current={look} userVersion={userPresetsVersion} session={presetSession} lut={data.lut ? { name: data.lut.name, amount: data.lut.amount } : undefined}
@@ -615,7 +623,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
 
   const hideAll = !chrome;
   const inSub = mode === 'adjust' && sub !== null;
-  const panelAway = (collapsed && mode !== 'crop') || !!pick;
+  const panelAway = (collapsed && mode !== 'crop' && mode !== 'mask') || !!pick || (mode === 'mask' && (!maskCat || !curMask));
   const maskOverlayEl = mode === 'mask' && !maskAdding && curComp && !active ? ({ zoom }: { zoom: number; pinching: boolean }) => (
     <MaskOverlay shape={curComp.shape.kind === 'linear' || curComp.shape.kind === 'radial' ? curComp.shape : null} zoom={zoom} toDisp={toDisp} toImg={toImg} cursor={cursor}
       onChange={(sh) => updateComp(sh, 'mask.shape', `mask.${curComp.id}.shape`)} onEnd={endGesture} />
@@ -645,9 +653,28 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       <div style={{ position: 'absolute', left: 0, right: 0, top: hideAll ? 0 : top, bottom: hideAll ? 0 : barsSpace, zIndex: 1 }}>
         <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll || panelAway ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'} overlay={pick ? pickerOverlay : maskOverlayEl} paint={paintHandlers}>
           {cropView}
+          {mode === 'mask' && !loading && !active && !maskAdding && !maskSheet && !hideAll && <>
+            <MaskRail masks={masks} selected={curMask?.id ?? null} bottom={(maskCat && curMask ? panelH : 0) + 14}
+              onSelect={(id) => { setMaskId(id); setCompId(null); setToolOpen(null); setMaskPick(false); }} onAdd={() => setMaskAdding('new')} onOptions={() => setMaskSheet(true)} />
+            {curMask && curComp && <ToolRail comp={curComp} mask={curMask} brush={brush} open={toolOpen} picking={maskPick} bottom={(maskCat ? panelH : 0) + 14}
+              onOpen={setToolOpen} onBrush={setBrush} onShape={(sh, gk) => updateComp(sh, 'mask.shape', gk)} onPill={setPill}
+              onInvert={() => setMasks(masks.map((m) => (m.id === curMask.id ? { ...m, invert: !m.invert } : m)), 'mask.invert')}
+              onDelete={() => (curMask.components.length > 1 ? deleteComp(curMask.id, curComp.id) : deleteMask(curMask.id))}
+              onSettings={() => setMaskSheet(true)} onPick={() => { void ensurePickImg(); setMaskPick((v) => !v); }} onEnd={endGesture} />}
+          </>}
           <div style={{ position: 'absolute', left: 0, right: 0, top: 64, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
             {maskPick && mode === 'mask' && <span className="chip" style={{ background: 'rgba(16,17,20,.86)', color: 'var(--volt)' }}>{t('mask.tapToPick')}</span>}
             {(holdOriginal || view.compare) && !active && <span className="chip" style={{ background: 'rgba(16,17,20,.86)', color: 'var(--bone)' }}>{t('develop.holdForOriginal')}</span>}
+            {pill && (
+              <div aria-live="polite" style={{ padding: '7px 14px', borderRadius: 'var(--radius-md)', background: 'rgba(16,17,20,.86)', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap' }}>
+                {pill.label}: <span style={{ color: 'var(--volt)' }}>{pill.value}</span>
+              </div>
+            )}
+            {active?.startsWith('ls-') && curMask && (() => { const k = active.slice(3) as keyof Mask['params']; const v = curMask.params[k] ?? 0; return (
+              <div aria-live="polite" style={{ padding: '7px 14px', borderRadius: 'var(--radius-md)', background: 'rgba(16,17,20,.86)', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap' }}>
+                {t(`develop.param.${k}` as MessageKey)}: <span style={{ color: 'var(--volt)' }}>{k === 'exposure' ? formatSigned(t.lang, v, 2) : formatSigned(t.lang, v, 0)}</span>
+              </div>
+            ); })()}
             {activeKey && (
               <div aria-live="polite" style={{ padding: '7px 14px', borderRadius: 'var(--radius-md)', background: 'rgba(16,17,20,.86)', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap' }}>
                 {labelOf(activeKey)}: <span style={{ color: 'var(--volt)' }}>{fmt(t.lang, activeKey, params[activeKey])}</span>
@@ -660,7 +687,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       </div>
 
       <header className="ed-top" style={{ ...fade, ...dim }}>
-        {mode === 'crop'
+        {mode === 'crop' || mode === 'mask'
           ? <span style={{ width: 44 }} />
           : <button className="icon-btn" aria-label={t('common.back')} onClick={() => void leave()}><IconBack /></button>}
         <h1 style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{project.name}</h1>
@@ -670,7 +697,9 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         {save === 'error' && <span className="chip" style={{ color: 'var(--flare-text)' }}>{t('error.generic')}</span>}
         <button className="icon-btn" aria-label={t('common.undo')} disabled={!canUndo} onClick={undo}><IconUndo /></button>
         {canRedo && <button className="icon-btn" aria-label={t('common.redo')} onClick={redo}><IconRedo /></button>}
-        {mode === 'crop' ? null : <>
+        {mode === 'mask' ? (
+          <button className="icon-btn" aria-label={t('mask.overlay')} aria-pressed={maskOverlay} onClick={() => setMaskOverlay((v) => !v)} style={{ color: maskOverlay ? 'var(--volt)' : undefined }}>{maskOverlay ? <IconEye /> : <IconEyeOff />}</button>
+        ) : mode === 'crop' ? null : <>
           <button className="icon-btn export" aria-label={t('export.title')} disabled={!!loading} onClick={() => { setExportResult(null); setSheet('export'); }}><IconDownload /></button>
           <button className="icon-btn" aria-label={t('menu.title')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><IconMoreV /></button>
         </>}
@@ -684,6 +713,16 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
 
       {showBars && (
         <div ref={barsRef} className="ed-bars" style={{ ...fade, ...dim }}>
+          {mode === 'mask' && (
+            <div className="ed-cats" role="tablist" aria-label={t('develop.mode.maskTitle')}>
+              {(['light', 'color', 'effects', 'detail'] as MaskCat[]).map((id) => {
+                const Icon = id === 'light' ? IconSun : id === 'color' ? IconThermo : id === 'effects' ? IconEffects : IconDetail;
+                const changed = !!curMask && (id === 'light' ? ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'] : id === 'color' ? ['temperature', 'tint', 'vibrance', 'saturation'] : id === 'effects' ? ['texture', 'clarity', 'dehaze'] : ['sharpen', 'noise']).some((k) => (curMask.params as Record<string, number | undefined>)[k]);
+                return <button key={id} role="tab" className="ed-cat" aria-selected={maskCat === id} disabled={!curMask} onClick={() => { setToolOpen(null); setMaskCat((c) => (c === id ? null : id)); }}>
+                  <Icon />{t(`develop.tab.${id}` as MessageKey)}{changed && <span className="dot" aria-hidden="true" />}</button>;
+              })}
+            </div>
+          )}
           {mode === 'adjust' && !pick && (
             <div className="ed-cats" role="tablist" aria-label={t('develop.mode.adjust')} data-collapsed={collapsed}>
               <button className="ed-cat" onClick={() => void auto()} disabled={!!loading || readOnly}><IconAuto />{t('develop.auto.short')}</button>
@@ -701,6 +740,12 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
               <span style={{ fontSize: 16, fontWeight: 500 }}>{t('wb.title')}</span>
               <button className="icon-btn" aria-label={t('wb.accept')} onClick={() => endPick(true)} style={{ color: 'var(--volt)' }}><IconCheck /></button>
             </div>
+          ) : mode === 'mask' ? (
+            <div className="ed-modes" style={{ alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px 8px' }}>
+              <button className="icon-btn" aria-label={t('mask.cancel')} onClick={() => leaveMask(false)} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
+              <span style={{ fontSize: 16, fontWeight: 500 }}>{t('develop.mode.maskTitle')}</span>
+              <button className="icon-btn" aria-label={t('mask.accept')} onClick={() => leaveMask(true)} style={{ color: 'var(--volt)' }}><IconCheck /></button>
+            </div>
           ) : mode === 'crop' || (mode === 'presets' && presetEntry.current) ? (
             <div className="ed-modes" style={{ alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px 8px' }}>
               <button className="icon-btn" aria-label={t(mode === 'crop' ? 'crop.cancel' : 'presets.cancel')} onClick={() => (mode === 'crop' ? leaveCrop(false) : endPresets(false))} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
@@ -713,13 +758,22 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
             <button className="ed-mode" aria-label={t('develop.mode.presets')} aria-pressed={mode === 'presets' && !collapsed} data-current={mode === 'presets'} onClick={() => toggleMode('presets')}><IconPresets /><span className="lbl">{t('develop.mode.presets')}</span></button>
             <button className="ed-mode" aria-label={t('develop.mode.crop')} aria-pressed={false} onClick={() => { setCollapsed(false); cropEntry.current = geo; setCropTab('aspect'); setMode('crop'); setSub(null); }}><IconCrop /><span className="lbl">{t('develop.mode.cropShort')}</span></button>
             <button className="ed-mode" aria-label={t('develop.mode.adjust')} aria-pressed={mode === 'adjust' && !collapsed} data-current={mode === 'adjust'} onClick={() => toggleMode('adjust')}><IconAdjust /><span className="lbl">{t('develop.mode.adjust')}</span></button>
-            <button className="ed-mode" aria-label={t('develop.mode.mask')} aria-pressed={mode === 'mask' && !collapsed} data-current={mode === 'mask'} onClick={() => toggleMode('mask')}><IconMask /><span className="lbl">{t('develop.mode.maskShort')}</span></button>
+            <button className="ed-mode" aria-label={t('develop.mode.mask')} aria-pressed={false} onClick={() => toggleMode('mask')}><IconMask /><span className="lbl">{t('develop.mode.maskShort')}</span></button>
             <button className="ed-mode soon" aria-label={t('develop.mode.remove')} onClick={() => soon('develop.mode.remove')}><IconRemove /><span className="lbl">{t('develop.mode.remove')}</span></button>
           </nav>
           )}
         </div>
       )}
 
+      {mode === 'mask' && maskAdding && <NewMaskSheet op={maskAdding} onCreate={createMask} soon={(w) => showToast(t('develop.soonFeature', { what: t(w) }))}
+        onClose={() => { setMaskAdding(null); if (!masks.length) leaveMask(true); }} />}
+      {mode === 'mask' && maskSheet && curMask && <MaskOptionsSheet mask={curMask} index={masks.indexOf(curMask)} compId={curComp?.id ?? null} picking={maskPick}
+        canDuplicate={masks.length < 8} onClose={() => setMaskSheet(false)} onEnd={endGesture}
+        onSelectComp={(id) => setCompId(id)} onAdd={(op) => { setMaskSheet(false); setMaskAdding(op); }}
+        onMask={(m, label, gk) => setMasks(masks.map((x) => (x.id === m.id ? m : x)), label, gk)}
+        onDeleteComp={(id) => deleteComp(curMask.id, id)} onDelete={() => deleteMask(curMask.id)}
+        onDuplicate={() => { const copy: Mask = { ...JSON.parse(JSON.stringify(curMask)), id: maskUid('m'), name: '' }; copy.components = copy.components.map((c: Mask['components'][number]) => ({ ...c, id: maskUid('c') })); setMasks([...masks, copy], 'mask.duplicate'); setMaskId(copy.id); setCompId(null); setMaskSheet(false); }}
+        onPick={() => { void ensurePickImg(); setMaskSheet(false); setMaskPick(true); }} />}
       {wbMenu && <>
         <div onClick={() => setWbMenu(false)} style={{ position: 'absolute', inset: 0, zIndex: 5 }} />
         <div className="menu" role="menu" style={{ bottom: `calc(${barsH}px + ${panelH}px - 96px)`, right: 56, width: 220 }}>
