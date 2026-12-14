@@ -256,7 +256,13 @@
   "copy.item.crop": "Vágás",
   "copy.item.orient": "Forgatás és tükrözés",
   "info.cropped": "Vágott méret",
-  "help.crop": "Vágásnál húzd a sarkokat vagy az éleket; a keretet belül megfogva mozgathatod.",
+  "help.crop": "Vágásnál húzd a sarkokat vagy az éleket; a keretben egy ujjal a képet mozgatod, két ujjal nagyítod. A keret alatti ívvel egyenesítesz.",
   "crop.cancel": "Vágás elvetése",
-  "crop.accept": "Vágás elfogadása"
+  "crop.accept": "Vágás elfogadása",
+  "crop.tab.aspect": "Képarány",
+  "crop.tab.geometry": "Geometria",
+  "crop.aspect.custom": "Egyéni",
+  "crop.lock": "Arány zárolása",
+  "crop.unlock": "Arány feloldása",
+  "crop.rotateLeft": "Forgatás balra"
 }

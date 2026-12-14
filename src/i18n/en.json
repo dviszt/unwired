@@ -256,7 +256,13 @@
   "copy.item.crop": "Crop",
   "copy.item.orient": "Rotate & flip",
   "info.cropped": "Cropped size",
-  "help.crop": "In Crop, drag the corners or edges; drag inside the frame to move it.",
+  "help.crop": "In Crop, drag the corners or edges; inside the frame one finger moves the photo and two fingers zoom it. Turn the dial under the frame to straighten.",
   "crop.cancel": "Discard crop",
-  "crop.accept": "Apply crop"
+  "crop.accept": "Apply crop",
+  "crop.tab.aspect": "Aspect",
+  "crop.tab.geometry": "Geometry",
+  "crop.aspect.custom": "Custom",
+  "crop.lock": "Lock aspect ratio",
+  "crop.unlock": "Unlock aspect ratio",
+  "crop.rotateLeft": "Rotate left"
 }

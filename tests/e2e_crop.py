@@ -1,4 +1,5 @@
-# Crop & geometry end-to-end: auto straighten on a photo with 4° tilted lines, aspect crop, rotate/flip, exports.
+# Lightroom-style crop: centred frame, photo moves under it, frame glides back after a resize, pinch zoom, dial,
+# aspect chips, lock, rotate/flip, ✕ / ✓, and pixel-checked exports.
 import sys, time, json
 from playwright.sync_api import sync_playwright
 from PIL import Image
@@ -22,40 +23,76 @@ with sync_playwright() as p:
     logs = []
     page.on('console', lambda m: logs.append(f'{m.type}: {m.text}') if m.type in ('error', 'warning') and 'adapters' not in m.text else None)
     page.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
+    cdp = ctx.new_cdp_session(page)
+    def touch(kind, pts): cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': x, 'y': y, 'id': i} for i, (x, y) in enumerate(pts)]})
+    def drag(x0, y0, x1, y1, n=10):
+        touch('touchStart', [(x0, y0)])
+        for k in range(1, n + 1): touch('touchMove', [(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n)]); time.sleep(0.02)
+        touch('touchEnd', [])
+    frame = lambda: page.locator('[data-crop=frame]').bounding_box()
+    host = lambda: page.evaluate("(() => { const r = document.querySelector('canvas[aria-hidden]').parentElement.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; })()")
     page.goto(URL)
     page.wait_for_selector('text=Importálás a galériából', timeout=15000)
     page.set_input_files('input[type=file]', f'{OUT}/tilt.jpg')
     page.wait_for_selector(EXP, timeout=20000)
     page.wait_for_function("() => !document.body.innerText.includes('Fotó megnyitása')", timeout=20000)
-    page.click('[aria-label="Vágás és forgatás"]'); time.sleep(1.2)
+    page.click('[aria-label="Vágás és forgatás"]'); time.sleep(1.5)
     page.screenshot(path=f'{OUT}/c-01-crop.png')
-    page.click('.ed-tool:has-text("Auto")'); time.sleep(1.5)
+    f0 = frame(); res['frame_start'] = [round(f0['width']), round(f0['height'])]
+    # resize from the bottom-right corner, then the frame glides back to the centre at full size
+    drag(f0['x'] + f0['width'] - 3, f0['y'] + f0['height'] - 3, f0['x'] + f0['width'] - 120, f0['y'] + f0['height'] - 60)
+    time.sleep(0.15); fmid = frame(); page.screenshot(path=f'{OUT}/c-02-resizing.png')
+    time.sleep(0.8); f1 = frame(); page.screenshot(path=f'{OUT}/c-03-settled.png')
+    res['resize'] = {'just_after': [round(fmid['width']), round(fmid['height'])], 'settled': [round(f1['width']), round(f1['height'])], 'settled_centre_x': round(f1['x'] + f1['width'] / 2)}
+    # pan: one finger inside the frame moves the photo
+    h0 = host(); cx, cy = f1['x'] + f1['width'] / 2, f1['y'] + f1['height'] / 2
+    drag(cx, cy, cx - 50, cy - 30); time.sleep(0.5)
+    res['pan_host_moved'] = [h0, host()]
+    # pinch zoom: frame stays, photo grows
+    touch('touchStart', [(cx - 30, cy), (cx + 30, cy)])
+    for k in range(1, 9): touch('touchMove', [(cx - 30 - 6 * k, cy), (cx + 30 + 6 * k, cy)]); time.sleep(0.03)
+    touch('touchEnd', []); time.sleep(0.5)
+    f2 = frame(); res['pinch'] = {'frame': [round(f2['width']), round(f2['height'])], 'host_w': [h0[2], host()[2]]}
+    page.screenshot(path=f'{OUT}/c-04-zoomed.png')
+    # dial
+    d = page.locator('[data-crop=dial]').bounding_box()
+    drag(d['x'] + d['width'] / 2, d['y'] + 8, d['x'] + d['width'] / 2 - 30, d['y'] + 8); time.sleep(0.6)
+    res['dial_angle'] = page.get_attribute('[data-crop=dial]', 'aria-valuenow')
+    page.screenshot(path=f'{OUT}/c-05-dial.png')
+    # geometry tab: auto straighten
+    page.click('.tab-line:has-text("Geometria")'); time.sleep(0.3)
+    page.click('.ed-tool:has-text("Auto")')
+    page.wait_for_function("() => document.getElementById('s-angle').getAttribute('aria-valuenow') !== '3'", timeout=20000); time.sleep(0.3)
     res['auto_angle'] = page.get_attribute('#s-angle', 'aria-valuenow')
-    page.screenshot(path=f'{OUT}/c-02-auto.png')
-    page.click('.chip-btn:has-text("1:1")'); time.sleep(1)
-    page.screenshot(path=f'{OUT}/c-03-square.png')
-    # drag the bottom-right corner inwards
-    fr = page.locator('[role=group][aria-label="Vágás és forgatás"] > div').nth(4).bounding_box()
-    page.mouse.move(fr['x'] + fr['width'] - 2, fr['y'] + fr['height'] - 2); page.mouse.down()
-    page.mouse.move(fr['x'] + fr['width'] - 60, fr['y'] + fr['height'] - 30, steps=8); page.mouse.up(); time.sleep(0.8)
-    fr2 = page.locator('[role=group][aria-label="Vágás és forgatás"] > div').nth(4).bounding_box()
-    res['corner_drag'] = {'before': [round(fr['width']), round(fr['height'])], 'after': [round(fr2['width']), round(fr2['height'])]}
-    page.screenshot(path=f'{OUT}/c-04-drag.png')
-    page.click('[aria-label="Szerkesztés"]'); time.sleep(1.2)
-    page.screenshot(path=f'{OUT}/c-05-cropped-adjust.png')
-    im = export(page, 'c-square')
-    res['square_export'] = im.size
-    # reset, rotate 90 → red marker moves to the top-right
-    page.click('[aria-label="Vágás és forgatás"]'); page.click('[aria-label="Vágás visszaállítása"]'); page.click('[aria-label="Forgatás 90°-kal"]'); time.sleep(1)
-    page.screenshot(path=f'{OUT}/c-06-rot.png')
+    page.screenshot(path=f'{OUT}/c-06-geometry.png')
+    page.click('.tab-line:has-text("Képarány")'); page.click('.chip-btn:has-text("1:1")'); time.sleep(0.8)
+    res['aspect_label'] = page.inner_text('header .chip-btn')
+    page.screenshot(path=f'{OUT}/c-07-square.png')
+    page.click('[aria-label="Vágás elfogadása"]'); time.sleep(0.8)
+    im = export(page, 'c-square'); res['square_export'] = im.size
+    page.screenshot(path=f'{OUT}/c-08-adjust.png')
+    # ✕ restores what was there when crop opened
+    page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.5)
+    page.click('.chip-btn:has-text("16:9")'); time.sleep(0.3); page.click('[aria-label="Vágás elvetése"]'); time.sleep(0.6)
+    im = export(page, 'c-after-cancel'); res['after_cancel_export'] = im.size
+    # reset, rotate (button on the photo) → red top-right; flip from ⋯ → red top-left
+    page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.5)
+    page.click('.tab-line:has-text("Geometria")'); page.click('[aria-label="Vágás visszaállítása"]'); page.click('[aria-label="Forgatás 90°-kal"]'); time.sleep(0.6)
+    page.screenshot(path=f'{OUT}/c-09-rot.png')
     page.click('[aria-label="Vágás elfogadása"]'); time.sleep(0.5)
     im = export(page, 'c-rot'); res['rot_export'] = [im.size, color(im, 0.93, 0.07), color(im, 0.07, 0.93)]
-    page.click('[aria-label="Vágás és forgatás"]'); page.click('[aria-label="Vízszintes tükrözés"]'); page.click('[aria-label="Vágás elfogadása"]'); time.sleep(0.5)
+    page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.4)
+    page.click('[data-crop] ~ div [aria-label="További lehetőségek"], [aria-label="További lehetőségek"]'); time.sleep(0.3)
+    page.screenshot(path=f'{OUT}/c-10-more.png')
+    page.click('.menu-item:has-text("Vízszintes tükrözés")'); page.click('[aria-label="Vágás elfogadása"]'); time.sleep(0.5)
     im = export(page, 'c-rotflip'); res['rotflip_export'] = [im.size, color(im, 0.07, 0.07), color(im, 0.93, 0.93)]
-    page.click('[aria-label="Visszavonás"]'); page.click('[aria-label="Visszavonás"]'); page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.6)
-    res['undo_angle'] = page.get_attribute('#s-angle', 'aria-valuenow')
-    page.click('[aria-label="Szerkesztés"]'); page.click('[aria-label="Vissza"]'); page.wait_for_selector('text=Importálás a galériából', timeout=15000); time.sleep(1.5)
-    page.screenshot(path=f'{OUT}/c-07-library.png')
+    # lock: free crop gets locked to its current ratio
+    page.click('[aria-label="Vágás és forgatás"]'); time.sleep(0.4)
+    page.click('.chip-btn:has-text("Szabad")'); page.click('[aria-label="Arány zárolása"]'); time.sleep(0.3)
+    res['lock_label'] = page.inner_text('header .chip-btn')
+    page.click('[aria-label="Vágás elfogadása"]')
+    page.click('[aria-label="Vissza"]'); page.wait_for_selector('text=Importálás a galériából', timeout=15000); time.sleep(1.5)
+    page.screenshot(path=f'{OUT}/c-11-library.png')
     res['errors'] = logs
     b.close()
 print(json.dumps(res, indent=1, ensure_ascii=False))

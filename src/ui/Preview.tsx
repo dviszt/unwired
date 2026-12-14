@@ -12,11 +12,13 @@ interface Props {
   bottomInset?: number; // height covered by a floating panel; small images centre above it, tall ones run under it
   /** Crop mode: no zoom or gestures, the image fits above the panel with room for handles, `overlay` sits on the image. */
   locked?: boolean;
+  /** Crop view: the canvas is placed at this rectangle (px, relative to the preview) and gestures are left to the children. */
+  layout?: { x: number; y: number; w: number; h: number; animate: boolean } | null;
   overlay?: (state: { zoom: number; pinching: boolean }) => ReactNode;
   children?: ReactNode;
 }
 
-export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, locked = false, overlay, children }: Props) {
+export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, locked = false, layout = null, overlay, children }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ z: 1, x: 0, y: 0 });
@@ -52,7 +54,7 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   const fitW = box.w && box.h ? Math.max(0, Math.min(availW, availH * aspect)) : 0;
   const fitH = fitW / (aspect || 1);
   const lift = locked ? bottomInset / 2 : Math.max(0, Math.min(bottomInset, box.h - fitH)) / 2;
-  useEffect(() => { setView({ z: 1, x: 0, y: 0 }); }, [locked]);
+  useEffect(() => { setView({ z: 1, x: 0, y: 0 }); }, [locked, !!layout]);
   const clampView = (z: number, x: number, y: number) => {
     // crop mode: the visible area ends at the panel, and a margin lets the frame's edge handles come fully into view
     const visH = locked ? box.h - bottomInset : box.h, m = locked && z > 1 ? PAD : 0;
@@ -61,6 +63,7 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   };
 
   const down = (e: React.PointerEvent) => {
+    if (layout) return;
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
     // In crop mode one finger on the crop frame belongs to the frame; two fingers always zoom and pan the photo.
     const onCrop = locked && !!(e.target as Element).closest?.('[data-crop]');
@@ -131,7 +134,7 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   return (
     <div ref={wrap} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()}
       style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden', touchAction: 'none', WebkitTouchCallout: 'none' } as React.CSSProperties}>
-      <div ref={canvasHost} style={{ position: 'absolute', left: '50%', top: '50%', width: fitW, height: fitH,
+      <div ref={canvasHost} style={layout ? { position: 'absolute', left: layout.x, top: layout.y, width: layout.w, height: layout.h, transition: layout.animate ? 'left .28s, top .28s, width .28s, height .28s' : 'none' } : { position: 'absolute', left: '50%', top: '50%', width: fitW, height: fitH,
         transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y - (view.z > 1 ? 0 : lift)}px)) scale(${view.z})`, transition: pinching ? 'none' : 'transform .18s', transformOrigin: 'center', imageRendering: view.z > 2 ? 'pixelated' : 'auto' }}>
         {overlay && <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>{overlay({ zoom: view.z, pinching })}</div>}
       </div>

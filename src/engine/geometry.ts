@@ -6,11 +6,11 @@
 
 export type Orient = [number, number, number, number]; // 2×2 matrix [a b; c d] with entries −1, 0, 1
 export interface Rect { x: number; y: number; w: number; h: number; }
-export type Aspect = 'free' | 'orig' | '1:1' | '4:5' | '5:4' | '2:3' | '3:2' | '3:4' | '4:3' | '9:16' | '16:9';
-export interface Geometry { orient: Orient; angle: number; crop: Rect; aspect: Aspect; }
+export type Aspect = 'free' | 'custom' | 'orig' | '1:1' | '4:5' | '5:4' | '2:3' | '3:2' | '3:4' | '4:3' | '9:16' | '16:9';
+export interface Geometry { orient: Orient; angle: number; crop: Rect; aspect: Aspect; ratio?: number; } // ratio: pixel w÷h when aspect = 'custom' (locked)
 export type Affine = [number, number, number, number, number, number]; // x' = a x + b y + c ; y' = d x + e y + f
 
-export const ASPECTS: Aspect[] = ['free', 'orig', '1:1', '4:5', '5:4', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9'];
+export const ASPECTS: Aspect[] = ['orig', 'free', '1:1', '4:5', '5:4', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9'];
 export const IDENTITY_GEO: Geometry = { orient: [1, 0, 0, 1], angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 }, aspect: 'free' };
 const EPS = 1e-6;
 
@@ -20,10 +20,10 @@ export const isIdentityGeo = (g?: Geometry | null): boolean => !g || (g.orient[0
 /** Size of the image after 90° rotations. */
 export const orientedSize = (W: number, H: number, o: Orient) => (o[0] === 0 ? { w: H, h: W } : { w: W, h: H });
 
-/** Output size in pixels for a source of W×H (frame = true: whole oriented frame, used while cropping). */
+/** Output size in pixels for a source of W×H (frame = true: the whole turned image, used while cropping). */
 export function outputSize(W: number, H: number, g: Geometry, frame = false) {
   const { w, h } = orientedSize(W, H, g.orient);
-  if (frame) return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+  if (frame) { const b = frameBounds(W, H, g); return { w: Math.max(1, Math.round(b.w)), h: Math.max(1, Math.round(b.h)) }; }
   return { w: Math.max(1, Math.round(g.crop.w * w)), h: Math.max(1, Math.round(g.crop.h * h)) };
 }
 
@@ -44,7 +44,11 @@ export const compose = (m: Affine, n: Affine): Affine => // m ∘ n
 /** Maps output pixels (outW×outH) to source pixels. */
 export function outputToSource(W: number, H: number, g: Geometry, outW: number, outH: number, frame = false): Affine {
   const { w: Wo, h: Ho } = orientedSize(W, H, g.orient);
-  const r = frame ? { x: 0, y: 0, w: 1, h: 1 } : g.crop;
+  if (frame) {
+    const b = frameBounds(W, H, g);
+    return compose(frameToSource(W, H, g), [b.w / outW, 0, b.x, 0, b.h / outH, b.y]);
+  }
+  const r = g.crop;
   const S: Affine = [(r.w * Wo) / outW, 0, r.x * Wo, 0, (r.h * Ho) / outH, r.y * Ho];
   return compose(frameToSource(W, H, g), S);
 }
@@ -77,6 +81,7 @@ export function fitCrop(W: number, H: number, g: Geometry): Geometry {
 /** Width ÷ height in pixels for an aspect choice (null = free). */
 export function aspectRatio(a: Aspect, W: number, H: number, g: Geometry): number | null {
   if (a === 'free') return null;
+  if (a === 'custom') return g.ratio && g.ratio > 0 ? g.ratio : null;
   if (a === 'orig') { const o = orientedSize(W, H, g.orient); return o.w / o.h; }
   const [p, q] = a.split(':').map(Number);
   return p / q;
@@ -101,7 +106,7 @@ export function rotate90(g: Geometry, dir: 1 | -1 = 1): Geometry {
   const R: Orient = dir === 1 ? [0, -1, 1, 0] : [0, 1, -1, 0];
   const c = g.crop;
   const crop = dir === 1 ? { x: 1 - c.y - c.h, y: c.x, w: c.h, h: c.w } : { x: c.y, y: 1 - c.x - c.w, w: c.h, h: c.w };
-  return { ...g, orient: mul(R, g.orient), crop, aspect: SWAP[g.aspect] ?? g.aspect };
+  return { ...g, orient: mul(R, g.orient), crop, aspect: SWAP[g.aspect] ?? g.aspect, ratio: g.ratio ? 1 / g.ratio : g.ratio };
 }
 
 /** Mirrors the photo left–right ('h') or top–bottom ('v') as seen on screen. */
@@ -129,5 +134,17 @@ export function sanitizeGeo(g: unknown): Geometry {
   const num = (x: unknown, lo: number, hi: number) => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
   const okC = !!c && num(c.x, 0, 1) && num(c.y, 0, 1) && num(c.w, 0.001, 1) && num(c.h, 0.001, 1) && c.x + c.w <= 1 + EPS && c.y + c.h <= 1 + EPS;
   if (!okO || !okC || !num(v.angle, -45, 45)) return IDENTITY_GEO;
-  return { orient: [...o] as Orient, angle: v.angle!, crop: { ...c! }, aspect: ASPECTS.includes(v.aspect as Aspect) ? (v.aspect as Aspect) : 'free' };
+  const aspect: Aspect = v.aspect === 'custom' && num(v.ratio, 0.05, 20) ? 'custom' : ASPECTS.includes(v.aspect as Aspect) ? (v.aspect as Aspect) : 'free';
+  return { orient: [...o] as Orient, angle: v.angle!, crop: { ...c! }, aspect, ...(aspect === 'custom' ? { ratio: v.ratio } : {}) };
+}
+
+export function invert(m: Affine): Affine {
+  const det = m[0] * m[4] - m[1] * m[3];
+  const a = m[4] / det, b = -m[1] / det, d = -m[3] / det, e = m[0] / det;
+  return [a, b, -(a * m[2] + b * m[5]), d, e, -(d * m[2] + e * m[5])];
+}
+/** Bounding box, in oriented-frame pixels, of the whole turned image (larger than the frame when straightened). */
+export function frameBounds(W: number, H: number, g: Geometry): Rect {
+  const inv = invert(frameToSource(W, H, g));
+  return sourceBounds(inv, 0, 0, W, H);
 }
