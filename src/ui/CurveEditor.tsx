@@ -2,6 +2,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { sampleCurve, IDENTITY_CURVE, type Curve } from '../doc/params';
 import { useT } from '../i18n';
+import { IconReset } from './icons';
 
 type Ch = 'rgb' | 'r' | 'g' | 'b';
 const COLORS: Record<Ch, string> = { rgb: '#F4F1EA', r: '#FF5A3C', g: '#5BD46A', b: '#5B8CFF' };
@@ -59,19 +60,21 @@ export function CurveEditor({ curve, onChange, onEnd, onActive }: { curve?: Curv
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div className="opt-row" role="group" aria-label={t('develop.sub.curve')}>
+      <div role="group" aria-label={t('develop.sub.curve')} style={{ display: 'flex', alignItems: 'center', gap: 18, justifyContent: 'center', padding: '2px 0 4px' }}>
         {(['rgb', 'r', 'g', 'b'] as Ch[]).map((k) => (
-          <button key={k} className="opt" aria-pressed={ch === k} onClick={() => setCh(k)} style={{ minHeight: 32, fontSize: 13, ...(ch === k ? { background: 'var(--surface-2)', color: COLORS[k], boxShadow: `inset 0 0 0 1px ${COLORS[k]}` } : { color: k === 'rgb' ? 'var(--bone)' : COLORS[k] }) }}>{k.toUpperCase()}</button>
+          <button key={k} className="ring" aria-pressed={ch === k} aria-label={k.toUpperCase()} onClick={() => setCh(k)}
+            style={{ boxShadow: `inset 0 0 0 3px ${COLORS[k]}`, background: ch === k ? COLORS[k] : 'none' }} />
         ))}
-        <button className="opt" onClick={() => { set([[0, 0], [1, 1]]); onEnd(); }} style={{ minHeight: 32, fontSize: 13 }}>{t('common.reset')}</button>
+        <span style={{ width: 1, height: 24, background: '#3A3E46' }} />
+        <button className="icon-btn" aria-label={t('common.reset')} onClick={() => { set([[0, 0], [1, 1]]); onEnd(); }}><IconReset /></button>
       </div>
       <svg ref={box} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={t('develop.curve.hint')}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-        style={{ width: '100%', height: 150, touchAction: 'none', background: 'rgba(0,0,0,.35)', borderRadius: 'var(--radius-md)', display: 'block' }}>
+        style={{ width: '100%', height: 210, touchAction: 'none', background: 'rgba(0,0,0,.35)', borderRadius: 'var(--radius-md)', display: 'block' }}>
         {[1, 2, 3].map((i) => <g key={i}><line x1={(W * i) / 4} y1={0} x2={(W * i) / 4} y2={H} stroke="#3A3E46" strokeWidth={1} vectorEffect="non-scaling-stroke" /><line x1={0} y1={(H * i) / 4} x2={W} y2={(H * i) / 4} stroke="#3A3E46" strokeWidth={1} vectorEffect="non-scaling-stroke" /></g>)}
         <line x1={0} y1={H} x2={W} y2={0} stroke="#5A5F68" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
         <path d={path} fill="none" stroke={COLORS[ch]} strokeWidth={2} vectorEffect="non-scaling-stroke" />
-        {pts.map(([x, y], i) => <rect key={i} x={x * W - 5} y={H - y * H - 5} width={10} height={10} rx={2} fill="var(--surface-1)" stroke={COLORS[ch]} strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
+        {pts.map(([x, y], i) => <rect key={i} x={x * W - 6} y={H - y * H - 6} width={12} height={12} rx={6} fill="var(--surface-1)" stroke={COLORS[ch]} strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
       </svg>
       <p className="muted" style={{ margin: 0, fontSize: 12 }}>{t('develop.curve.hint')}</p>
     </div>

@@ -159,6 +159,8 @@ void main() {
             + (hueColor(P_gradeMidHue) - 0.5) * (P_gradeMidSat / 100.0) * mid
             + (hueColor(P_gradeHighHue) - 0.5) * (P_gradeHighSat / 100.0) * hi;
   e = clamp(e + tint * 0.3, 0.0, 1.0);
+  float dlum = (P_gradeShadowLum * sh + P_gradeMidLum * mid + P_gradeHighLum * hi) / 100.0 * 0.15;
+  e = clamp(e + dlum, 0.0, 1.0);
 
   if (uLutAmt > 0.0) {
     vec3 t = e * ((uLutSize - 1.0) / uLutSize) + 0.5 / uLutSize;

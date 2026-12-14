@@ -12,7 +12,7 @@ const DIRECT: Record<string, ParamKey> = {
   PostCropVignetteAmount: 'vignette', PostCropVignetteMidpoint: 'vignetteMidpoint', PostCropVignetteFeather: 'vignetteFeather',
   GrainAmount: 'grain', GrainSize: 'grainSize', GrainFrequency: 'grainRoughness',
   ColorGradeShadowHue: 'gradeShadowHue', ColorGradeShadowSat: 'gradeShadowSat', ColorGradeMidtoneHue: 'gradeMidHue', ColorGradeMidtoneSat: 'gradeMidSat',
-  ColorGradeHighlightHue: 'gradeHighHue', ColorGradeHighlightSat: 'gradeHighSat', ColorGradeBalance: 'gradeBalance',
+  ColorGradeHighlightHue: 'gradeHighHue', ColorGradeHighlightSat: 'gradeHighSat', ColorGradeBalance: 'gradeBalance', ColorGradeShadowLum: 'gradeShadowLum', ColorGradeMidtoneLum: 'gradeMidLum', ColorGradeHighlightLum: 'gradeHighLum',
   SplitToningShadowHue: 'gradeShadowHue', SplitToningShadowSaturation: 'gradeShadowSat', SplitToningHighlightHue: 'gradeHighHue',
   SplitToningHighlightSaturation: 'gradeHighSat', SplitToningBalance: 'gradeBalance',
   LensManualDistortionAmount: 'distortion', VignetteAmount: 'vignetteCorrection'

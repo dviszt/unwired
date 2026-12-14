@@ -97,6 +97,12 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
   const shown = min < 0 ? formatSigned(t.lang, value, digits) : new Intl.NumberFormat(t.lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
   const lo = Math.min(zeroPct, valPct), hi = Math.max(zeroPct, valPct);
   const changed = value !== defaultValue;
+  const gap = 15; // px of track left free around the round thumb
+  const trackBg = trackCss ?? (track === 'neutral' ? '#4A4E56' : TRACKS[track]);
+  const seg = (side: 'l' | 'r') => (
+    <div style={{ position: 'absolute', left: 0, right: 0, top: 19, height: 2, background: trackBg, opacity: track === 'neutral' && !trackCss ? 1 : 0.9,
+      clipPath: side === 'l' ? `inset(0 calc(${100 - valPct}% + ${gap}px) 0 0)` : `inset(0 0 0 calc(${valPct}% + ${gap}px))` }} />
+  );
   return (
     <div className="slider" style={{ opacity: hidden ? 0 : 1, pointerEvents: hidden ? 'none' : undefined, transition: 'opacity .15s' }}>
       <div className="slider-row">
@@ -104,19 +110,18 @@ export function Slider({ id, label, value, min, max, step = 1, digits = 0, defau
         {editing ? (
           <input autoFocus inputMode="decimal" defaultValue={String(value).replace('.', t.lang === 'hu' ? ',' : '.')} aria-label={label}
             onBlur={(e) => commitTyped(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitTyped(e.currentTarget.value); if (e.key === 'Escape') setEditing(false); }}
-            style={{ width: 64, height: 24, textAlign: 'right', background: 'var(--surface-2)', border: 0, borderRadius: 'var(--radius-sm)', fontFamily: 'var(--font-mono)', fontSize: 13, color: 'var(--bone)', padding: '0 6px' }} />
+            style={{ width: 64, height: 26, textAlign: 'right', background: 'var(--surface-2)', border: 0, borderRadius: 'var(--radius-sm)', fontSize: 15, color: 'var(--bone)', padding: '0 6px' }} />
         ) : (
-          <button className={'slider-val' + (changed ? ' changed' : '')} onClick={() => setEditing(true)} aria-label={`${label}: ${shown}`}
-            style={{ border: 0, background: 'none', padding: '2px 0', borderBottom: '1px solid ' + (changed ? 'var(--volt)' : '#3A3E46') }}>{shown}</button>
+          <button className={'slider-val' + (changed ? ' changed' : '')} onClick={() => setEditing(true)} aria-label={`${label}: ${shown}`}>{shown}</button>
         )}
       </div>
       <div ref={trackRef} id={id} role="slider" tabIndex={0} aria-labelledby={`${id}-l`} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={shown}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => finish(drag.current?.axis === 'x')} onKeyDown={onKey}
-        style={{ position: 'relative', height: 36, touchAction: 'pan-y', cursor: 'ew-resize' }}>
-        <div style={{ position: 'absolute', left: 0, right: 0, top: 17, height: 2, borderRadius: 1, background: trackCss ?? (track === 'neutral' ? '#3A3E46' : TRACKS[track]), opacity: track === 'neutral' && !trackCss ? 1 : 0.85 }} />
-        {track === 'neutral' && !trackCss && <div style={{ position: 'absolute', left: `${lo}%`, width: `${hi - lo}%`, top: 17, height: 2, background: 'var(--bone)' }} />}
-        <div style={{ position: 'absolute', left: `${zeroPct}%`, top: 13, width: 1, height: 10, background: '#5A5F68' }} />
-        <div style={{ position: 'absolute', left: `${valPct}%`, top: 8, width: 20, height: 20, marginLeft: -10, borderRadius: 4, background: 'var(--surface-1)', boxShadow: `inset 0 0 0 2px ${changed ? 'var(--volt)' : 'var(--bone)'}` }} />
+        style={{ position: 'relative', height: 40, touchAction: 'pan-y', cursor: 'ew-resize' }}>
+        {seg('l')}{seg('r')}
+        {track === 'neutral' && !trackCss && changed && <div style={{ position: 'absolute', left: `${lo}%`, width: `${hi - lo}%`, top: 19, height: 2, background: 'var(--bone)',
+          clipPath: valPct > zeroPct ? `inset(0 ${gap}px 0 0)` : `inset(0 0 0 ${gap}px)` }} />}
+        <div style={{ position: 'absolute', left: `${valPct}%`, top: 8, width: 24, height: 24, marginLeft: -12, borderRadius: '50%', boxShadow: `inset 0 0 0 2px ${changed ? 'var(--volt)' : 'var(--bone)'}` }} />
       </div>
     </div>
   );

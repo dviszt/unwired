@@ -18,6 +18,7 @@ const base = {
   distortion: bi, vignetteCorrection: bi, chromatic: s(0, 100),
   gradeShadowHue: s(0, 360, 220), gradeShadowSat: s(0, 100), gradeMidHue: s(0, 360, 40), gradeMidSat: s(0, 100),
   gradeHighHue: s(0, 360, 45), gradeHighSat: s(0, 100), gradeBalance: bi,
+  gradeShadowLum: bi, gradeMidLum: bi, gradeHighLum: bi,
   bw: s(0, 1)
 };
 type HslKey = `hsl_${HslBand}_${'h' | 's' | 'l'}`;

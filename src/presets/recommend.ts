@@ -17,7 +17,7 @@ export function sceneTags(s: ImageStats): Partial<Record<Tag, number>> {
   return t;
 }
 
-export function recommend(presets: Preset[], s: ImageStats, count = 5): Preset[] {
+export function recommend(presets: Preset[], s: ImageStats, count = 5, maxPerGroup = 2): Preset[] {
   const tags = sceneTags(s);
   const scored = presets.map((p) => ({ p, score: p.tags.reduce((a, tg) => a + (tags[tg] ?? 0), 0) / Math.sqrt(p.tags.length) }));
   scored.sort((a, b) => b.score - a.score);
@@ -25,7 +25,7 @@ export function recommend(presets: Preset[], s: ImageStats, count = 5): Preset[]
   const perGroup = new Map<string, number>();
   for (const { p } of scored) {
     const n = perGroup.get(p.group) ?? 0;
-    if (n >= 2) continue;
+    if (n >= maxPerGroup) continue;
     out.push(p); perGroup.set(p.group, n + 1);
     if (out.length === count) break;
   }
