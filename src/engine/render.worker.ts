@@ -405,17 +405,22 @@ function applyRetouch(list: Retouch[] | undefined) {
   drawPatches(list, retFb!, srcW, srcH, 0, 0, Math.max(srcW, srcH), linearIn);
   srcTex = retTex;
 }
-/** A crop of the (retouched) source in 8-bit sRGB, top row first, for object removal. Rect in image units. */
-function sourceCrop(reqId: number, x: number, y: number, w: number, h: number, maxSide: number) {
-  if (!srcTex) throw new Error('no source');
-  if (lastLook) applyRetouch(lastLook.retouch);
+/** A crop of the source with the removals before `until` (all when not given) applied, in 8-bit sRGB, top row first. */
+function sourceCrop(reqId: number, x: number, y: number, w: number, h: number, maxSide: number, until?: string) {
+  if (!origTex) throw new Error('no source');
   const L = Math.max(srcW, srcH);
   const px = Math.max(0, Math.floor(x * L)), py = Math.max(0, Math.floor(y * L));
   const pw = Math.max(1, Math.min(srcW, Math.ceil((x + w) * L)) - px), ph = Math.max(1, Math.min(srcH, Math.ceil((y + h) * L)) - py);
   const k = Math.min(1, maxSide / Math.max(pw, ph)), cw = Math.max(1, Math.round(pw * k)), ch = Math.max(1, Math.round(ph * k));
+  let list = lastLook?.retouch ?? [];
+  if (until) { const i = list.findIndex((r) => r.id === until); if (i >= 0) list = list.slice(0, i); }
+  const full = target('CROPF', pw, ph, linearIn ? 'f16' : 'u8');
+  gl.bindFramebuffer(gl.FRAMEBUFFER, full.fb); gl.viewport(0, 0, pw, ph);
+  drawRect(origTex, [px / srcW, py / srcH, pw / srcW, ph / srcH], 0, 0, pw, ph, pw, ph, 0);
+  if (!linearIn || floatTargets) drawPatches(list, full.fb, pw, ph, px, py, L, linearIn);
   const t = target('CROP', cw, ch, 'u8');
   gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.viewport(0, 0, cw, ch);
-  drawRect(srcTex, [px / srcW, py / srcH, pw / srcW, ph / srcH], 0, 0, cw, ch, cw, ch, linearIn ? 2 : 0);
+  drawRect(full.tex, [0, 0, 1, 1], 0, 0, cw, ch, cw, ch, linearIn ? 2 : 0);
   const data = new Uint8Array(cw * ch * 4);
   gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, data);
   post({ type: 'sourceCrop', reqId, width: cw, height: ch, data, px: { x: px, y: py, w: pw, h: ph }, srcW, srcH }, [data.buffer]);
@@ -697,7 +702,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       case 'thumb': await ready(m.look); await thumb(m.size, m.reqId, m.look); break;
       case 'stats': stats(m.reqId); break;
       case 'straighten': straighten(m.reqId); break;
-      case 'sourceCrop': sourceCrop(m.reqId, m.x, m.y, m.w, m.h, m.maxSide); break;
+      case 'sourceCrop': sourceCrop(m.reqId, m.x, m.y, m.w, m.h, m.maxSide, m.until); break;
       case 'pickSource': { const r = renderSmallGeo(m.size, { params: { ...DEFAULTS }, geo: m.geo }, true); post({ type: 'pickSource', reqId: m.reqId, width: r.w, height: r.h, data: r.px }, [r.px.buffer]); break; }
       case 'export': await ready(m.look); await exportImage(m.reqId, m.source, m.look, m.maxSide, m.format, m.quality); break;
       case 'release': dropSource(); lastLook = null; releasePool(); break;

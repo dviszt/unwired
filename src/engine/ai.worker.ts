@@ -2,15 +2,18 @@
 // On-device selection worker. The models and the ONNX Runtime WebAssembly come from the app's own origin (no third-party
 // requests, nothing leaves the phone); each model is checked against its SHA-256 before it is used.
 import * as ort from 'onnxruntime-web/wasm';
-import { MODELS, netOf, subjectInput, subjectOutput, skyInput, skyOutput, peopleInput, peopleOutput, greyOf, finishMask, type AiModel, type NetModel } from './ai';
+import { MODELS, netOf, subjectInput, subjectOutput, skyInput, skyOutput, peopleInput, peopleOutput, findPersons, personWeight, detectInput, decodePeople, type PersonBox, greyOf, finishMask, type AiModel, type NetModel } from './ai';
 import { PERSON_PARTS, type PersonPart } from '../doc/masks';
+import { dilate, feather, findSource, healPatch, type HealMode } from './heal';
 
-export type AiRequest = { type: 'run'; reqId: number; base: string; model: AiModel; groups?: PersonPart[][]; width: number; height: number; data: Uint8Array };
+export type AiRequest = { type: 'run'; reqId: number; base: string; model: AiModel; groups?: PeopleGroup[]; token?: string; width: number; height: number; data: Uint8Array };
+export interface PeopleGroup { parts: PersonPart[]; persons?: number[] }
 export type InpaintRequest = { type: 'inpaint'; reqId: number; base: string; width: number; height: number; data: Uint8Array; hole: Uint8Array };
+export type HealRequest = { type: 'heal'; reqId: number; base: string; mode: HealMode; offset?: [number, number]; width: number; height: number; data: Uint8Array; hole: Uint8Array };
 export type AiReply =
-  | { type: 'progress'; reqId: number; phase: 'download' | 'run'; done: number; total: number }
-  | { type: 'done'; reqId: number; width: number; height: number; image: string; coverage: number; images: { image: string; coverage: number }[]; ms: number }
-  | { type: 'inpainted'; reqId: number; x: number; y: number; w: number; h: number; image: string; ms: number }
+  | { type: 'progress'; reqId: number; phase: 'download' | 'run'; done: number; total: number; net?: NetModel }
+  | { type: 'done'; reqId: number; width: number; height: number; image: string; coverage: number; images: { image: string; coverage: number }[]; persons?: (PersonBox & { thumb: string })[]; ms: number }
+  | { type: 'inpainted'; reqId: number; x: number; y: number; w: number; h: number; image: string; dx?: number; dy?: number; ms: number }
   | { type: 'error'; reqId: number; message: string };
 
 let base = '';
@@ -38,7 +41,7 @@ async function download(net: NetModel, reqId: number): Promise<ArrayBuffer> {
     if (end) break;
     if (done + value.length > total) throw new Error('model size');
     out.set(value, done); done += value.length;
-    if (done - last > 256 * 1024) { last = done; post({ type: 'progress', reqId, phase: 'download', done, total }); }
+    if (done - last > 256 * 1024) { last = done; post({ type: 'progress', reqId, phase: 'download', done, total, net }); }
   }
   if (done !== total || (await sha256(out.buffer)) !== info.sha256) throw new Error('model integrity');
   return out.buffer;
@@ -71,12 +74,26 @@ async function maskImage(mask: Uint8Array, W: number, H: number) {
   return { image: await toDataUrl(rgba, W, H, 0.9), coverage: on / mask.length };
 }
 
+let peopleCache: { token: string; logits: Float32Array; S: number; C: number; labels: Int16Array; persons: PersonBox[] } | null = null;
+/** Small square preview of one person for the picker. */
+async function thumbOf(data: Uint8Array, W: number, H: number, b: PersonBox) {
+  const cx = (b.x + b.w / 2) * W, cy = (b.y + b.h / 2) * H, side = Math.max(b.w * W, b.h * H) * 1.1;
+  const src = new OffscreenCanvas(W, H);
+  src.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data.buffer.slice(0)), W, H), 0, 0);
+  const T = 96, c = new OffscreenCanvas(T, T), g = c.getContext('2d')!;
+  g.fillStyle = '#111'; g.fillRect(0, 0, T, T);
+  g.drawImage(src, cx - side / 2, cy - side / 2, side, side, 0, 0, T, T);
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+  return new FileReaderSync().readAsDataURL(blob);
+}
+
 async function run(m: AiRequest) {
   const t0 = performance.now(), net = netOf(m.model), { width: W, height: H, data } = m;
   const s = await session(net, m.reqId);
   post({ type: 'progress', reqId: m.reqId, phase: 'run', done: 0, total: 1 });
   const guide = greyOf(data, W, H);
   const probs: Float32Array[] = [];
+  let persons: (PersonBox & { thumb: string })[] | undefined;
   if (net === 'subject') {
     const x = new ort.Tensor('float32', subjectInput(data, W, H), [1, 3, 320, 320]);
     const r = await s.run({ [s.inputNames[0]]: x });
@@ -87,13 +104,28 @@ async function run(m: AiRequest) {
     const out = r[s.outputNames[0]];
     probs.push(skyOutput(out.data as Float32Array, out.dims[1], out.dims[3], nw, nh, W, H));
   } else {
-    const r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', peopleInput(data, W, H), [1, 256, 256, 3]) });
-    const out = r[s.outputNames[0]];
-    for (const g of m.groups?.length ? m.groups : [PERSON_PARTS]) probs.push(peopleOutput(out.data as Float32Array, out.dims[1], out.dims[3], g, W, H));
+    // the same photo is asked again when the person picks people and parts: reuse the model's answer
+    let pc = m.token && peopleCache?.token === m.token ? peopleCache : null;
+    if (!pc) {
+      const r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', peopleInput(data, W, H), [1, 256, 256, 3]) });
+      const out = r[s.outputNames[0]], logits = out.data as Float32Array, S = out.dims[1], C = out.dims[3];
+      // separate people: a person detector gives one box per person, the parts model's pixels are shared out by box
+      const d = await session('detect', m.reqId);
+      const dr = await d.run({ [d.inputNames[0]]: new ort.Tensor('float32', detectInput(data, W, H), [1, 320, 320, 3]) });
+      const sc = Object.values(dr).find((t) => t.dims.length === 3 && t.dims[2] !== 4)!, bx = Object.values(dr).find((t) => t.dims.length === 3 && t.dims[2] === 4)!;
+      const boxes = decodePeople(sc.data as Float32Array, bx.data as Float32Array, sc.dims[2]).map((p) => p.b);
+      pc = peopleCache = { token: m.token ?? '', logits, S, C, ...findPersons(logits, S, C, boxes) };
+    }
+    for (const g of m.groups?.length ? m.groups : [{ parts: PERSON_PARTS }]) {
+      const p = peopleOutput(pc.logits, pc.S, pc.C, g.parts, W, H);
+      if (g.persons?.length) { const w = personWeight(pc.labels, pc.S, g.persons, W, H); for (let i = 0; i < p.length; i++) p[i] *= w[i]; }
+      probs.push(p);
+    }
+    persons = await Promise.all(pc.persons.map(async (b) => ({ ...b, thumb: await thumbOf(data, W, H, b) })));
   }
   const images: { image: string; coverage: number }[] = [];
   for (const p of probs) images.push(await maskImage(finishMask(guide, p, W, H, m.model === 'background'), W, H));
-  post({ type: 'done', reqId: m.reqId, width: W, height: H, image: images[0].image, coverage: images[0].coverage, images, ms: performance.now() - t0 });
+  post({ type: 'done', reqId: m.reqId, width: W, height: H, image: images[0].image, coverage: images[0].coverage, images, persons, ms: performance.now() - t0 });
 }
 
 /** Object removal: MI-GAN fills the hole of a photo crop; returns only the changed area as an RGBA patch with a soft edge. */
@@ -118,25 +150,21 @@ async function inpaint(m: InpaintRequest) {
   const image = await toDataUrl(rgba, pw, ph, 0.92);
   post({ type: 'inpainted', reqId: m.reqId, x: x0, y: y0, w: pw, h: ph, image, ms: performance.now() - t0 });
 }
-function dilate(a: Uint8Array, W: number, H: number, r: number): Uint8Array {
-  const tmp = new Uint8Array(W * H), out = new Uint8Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = 0; for (let k = Math.max(0, x - r); k <= Math.min(W - 1, x + r) && v < 255; k++) v = Math.max(v, a[y * W + k]); tmp[y * W + x] = v; }
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = 0; for (let k = Math.max(0, y - r); k <= Math.min(H - 1, y + r) && v < 255; k++) v = Math.max(v, tmp[k * W + x]); out[y * W + x] = v; }
-  return out;
-}
-function feather(a: Uint8Array, W: number, H: number, r: number): Uint8Array {
-  const tmp = new Float32Array(W * H), out = new Uint8Array(W * H), n = 2 * r + 1;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -r; k <= r; k++) s += a[y * W + Math.min(W - 1, Math.max(0, x + k))]; tmp[y * W + x] = s / n; }
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -r; k <= r; k++) s += tmp[Math.min(H - 1, Math.max(0, y + k)) * W + x]; out[y * W + x] = Math.round(s / n); }
-  return out;
+/** Heal / Clone (no model): picks a source spot unless one is given, returns the patch like inpaint does. */
+async function heal(m: HealRequest) {
+  const t0 = performance.now(), { width: W, height: H, data, hole } = m;
+  const [dx, dy] = m.offset ?? findSource(data, W, H, hole);
+  const p = healPatch(data, W, H, hole, Math.round(dx), Math.round(dy), m.mode);
+  const image = await toDataUrl(p.rgba, p.w, p.h, 0.92);
+  post({ type: 'inpainted', reqId: m.reqId, x: p.x, y: p.y, w: p.w, h: p.h, image, dx: Math.round(dx), dy: Math.round(dy), ms: performance.now() - t0 });
 }
 
-self.onmessage = (e: MessageEvent<AiRequest | InpaintRequest>) => {
+self.onmessage = (e: MessageEvent<AiRequest | InpaintRequest | HealRequest>) => {
   const m = e.data;
-  if (m?.type !== 'run' && m?.type !== 'inpaint') return;
+  if (m?.type !== 'run' && m?.type !== 'inpaint' && m?.type !== 'heal') return;
   // only ever load from our own origin
   const b = new URL(m.base, self.location.href);
   if (b.origin !== self.location.origin) { post({ type: 'error', reqId: m.reqId, message: 'origin' }); return; }
   base = b.href.endsWith('/') ? b.href : b.href + '/';
-  (m.type === 'run' ? run(m) : inpaint(m)).catch((err) => post({ type: 'error', reqId: m.reqId, message: err instanceof Error ? err.message : String(err) }));
+  (m.type === 'run' ? run(m) : m.type === 'heal' ? heal(m) : inpaint(m)).catch((err) => post({ type: 'error', reqId: m.reqId, message: err instanceof Error ? err.message : String(err) }));
 };

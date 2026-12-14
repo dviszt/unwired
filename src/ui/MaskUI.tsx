@@ -215,13 +215,16 @@ export function MaskSliders({ mask, cat, active, onActive, onMask, onEnd }: { ma
 }
 
 // ---- bottom sheet: which parts of the people to select (like Lightroom's "Select People") ----
-export function PeopleSheet({ onCreate, onClose, single }: { onCreate: (parts: PersonPart[], separate: boolean) => void; onClose: () => void; single: boolean }) {
+export function PeopleSheet({ onCreate, onClose, single, persons }: { onCreate: (persons: number[] | undefined, parts: PersonPart[], separate: boolean) => void; onClose: () => void; single: boolean; persons: { thumb: string }[] }) {
   const t = useT();
   const [parts, setParts] = useState<PersonPart[]>([...PERSON_PARTS]);
+  const [who, setWho] = useState<number[]>([]); // empty = everyone
   const [separate, setSeparate] = useState(false);
   const all = parts.length === PERSON_PARTS.length;
   const toggle = (p: PersonPart) => setParts((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : PERSON_PARTS.filter((x) => x === p || cur.includes(x))));
+  const pick = (i: number) => setWho((cur) => { const n = cur.includes(i) ? cur.filter((x) => x !== i) : [...cur, i].sort(); return n.length === persons.length ? [] : n; });
   const check = (on: boolean) => <span className={'cbox' + (on ? ' on' : '')} aria-hidden="true">{on && <IconCheck width={14} height={14} />}</span>;
+  const nWho = who.length || persons.length;
   return (
     <div className="bsheet" role="dialog" aria-label={t('mask.kind.people')}>
       <div className="bsheet-head">
@@ -229,15 +232,25 @@ export function PeopleSheet({ onCreate, onClose, single }: { onCreate: (parts: P
         <button className="ed-done" onClick={onClose}>{t('common.cancel').toUpperCase()}</button>
       </div>
       <div className="bsheet-body">
+        {persons.length > 1 && (
+          <div className="people-row" role="group" aria-label={t('mask.people.who')}>
+            <button className="person" aria-pressed={!who.length} onClick={() => setWho([])}><span className="person-all"><IconPeople width={26} height={26} /></span><small>{t('mask.people.everyone')}</small></button>
+            {persons.map((p, i) => (
+              <button key={i} className="person" aria-pressed={who.includes(i + 1)} onClick={() => pick(i + 1)}>
+                <img src={p.thumb} alt="" width={56} height={56} /><small>{t('mask.people.n', { n: i + 1 })}</small>
+              </button>
+            ))}
+          </div>
+        )}
         <button className="list-row" role="checkbox" aria-checked={all} onClick={() => setParts(all ? [] : [...PERSON_PARTS])}>{check(all)}<span style={{ flex: 1 }}>{t('mask.part.all')}</span></button>
         {PERSON_PARTS.map((p) => (
           <button key={p} className="list-row" role="checkbox" aria-checked={parts.includes(p)} onClick={() => toggle(p)} style={{ paddingLeft: 30 }}>{check(parts.includes(p))}<span style={{ flex: 1 }}>{t(`mask.part.${p}` as MessageKey)}</span></button>
         ))}
         {!single && <>
           <div className="menu-sep" />
-          <button className="list-row" role="checkbox" aria-checked={separate} disabled={parts.length < 2} onClick={() => setSeparate((v) => !v)}>{check(separate && parts.length > 1)}<span style={{ flex: 1 }}>{t('mask.part.separate')}</span></button>
+          <button className="list-row" role="checkbox" aria-checked={separate} disabled={parts.length < 2 && nWho < 2} onClick={() => setSeparate((v) => !v)}>{check(separate)}<span style={{ flex: 1 }}>{t(nWho > 1 ? 'mask.people.separate' : 'mask.part.separate')}</span></button>
         </>}
-        <button className="btn btn-primary btn-block" style={{ marginTop: 12 }} disabled={!parts.length} onClick={() => onCreate(parts, separate && parts.length > 1)}>{t('mask.part.create')}</button>
+        <button className="btn btn-primary btn-block" style={{ marginTop: 12 }} disabled={!parts.length} onClick={() => onCreate(who.length ? who : undefined, parts, separate && (parts.length > 1 || nWho > 1))}>{t('mask.part.create')}</button>
       </div>
     </div>
   );

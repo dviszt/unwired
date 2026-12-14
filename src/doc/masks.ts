@@ -27,7 +27,7 @@ export type Shape =
   | { kind: 'brush'; dabs: number[] }                                                                    // [x, y, radius, hardness 0…1, flow 0…1, erase 0/1] × n
   | { kind: 'luma'; lo: number; hi: number; feather: number }                                            // 0…1 perceptual luminance
   | { kind: 'color'; hue: number; range: number; minSat: number }                                        // degrees, degrees, 0…1
-  | { kind: 'ai'; model: AiModel; image: string; parts?: PersonPart[] };                                                      // on-device selection, grey WebP/PNG data URL
+  | { kind: 'ai'; model: AiModel; image: string; parts?: PersonPart[]; persons?: number[] }; // persons: 1-based, left to right                                                      // on-device selection, grey WebP/PNG data URL
 export interface Component { id: string; op: Op; shape: Shape; }
 export interface Mask { id: string; name: string; components: Component[]; invert: boolean; amount: number; hidden: boolean; params: LocalParams; }
 
@@ -97,8 +97,8 @@ export function sanitizeMasks(v: unknown): Mask[] {
       else if (s.kind === 'brush') ok = Array.isArray(s.dabs) && s.dabs.length % DAB === 0 && s.dabs.length <= 6 * 20000 && s.dabs.every((x: unknown) => num(x, -2, 3));
       else if (s.kind === 'luma') ok = num(s.lo, 0, 1) && num(s.hi, 0, 1) && num(s.feather, 0, 1);
       else if (s.kind === 'color') ok = num(s.hue, 0, 360) && num(s.range, 1, 180) && num(s.minSat, 0, 1);
-      else if (s.kind === 'ai') ok = AI_MODELS.includes(s.model) && validAiImage(s.image) && (s.parts === undefined || (Array.isArray(s.parts) && s.parts.length > 0 && s.parts.length <= 5 && s.parts.every((x: unknown) => PERSON_PARTS.includes(x as PersonPart))));
-      if (ok) comps.push({ id: typeof c.id === 'string' ? c.id.slice(0, 40) : mid('c'), op, shape: s.kind === 'brush' ? { kind: 'brush', dabs: [...s.dabs] } : s.kind === 'ai' ? { kind: 'ai', model: s.model, image: s.image, ...(s.parts ? { parts: [...new Set(s.parts as PersonPart[])] } : {}) } : { ...s } });
+      else if (s.kind === 'ai') ok = AI_MODELS.includes(s.model) && validAiImage(s.image) && (s.parts === undefined || (Array.isArray(s.parts) && s.parts.length > 0 && s.parts.length <= 5 && s.parts.every((x: unknown) => PERSON_PARTS.includes(x as PersonPart)))) && (s.persons === undefined || (Array.isArray(s.persons) && s.persons.length > 0 && s.persons.length <= 8 && s.persons.every((x: unknown) => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 8)));
+      if (ok) comps.push({ id: typeof c.id === 'string' ? c.id.slice(0, 40) : mid('c'), op, shape: s.kind === 'brush' ? { kind: 'brush', dabs: [...s.dabs] } : s.kind === 'ai' ? { kind: 'ai', model: s.model, image: s.image, ...(s.parts ? { parts: [...new Set(s.parts as PersonPart[])] } : {}), ...(s.persons ? { persons: [...new Set(s.persons as number[])] } : {}) } : { ...s } });
     }
     if (!comps.length) continue;
     const params: LocalParams = {};

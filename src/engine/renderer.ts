@@ -63,8 +63,8 @@ export class Renderer {
   autoStraighten(): Promise<{ angle: number; confidence: number }> { return this.request({ type: 'straighten' }); }
   /** The unedited photo (crop and rotation applied, as on screen), small, as sRGB pixels: for the white balance picker. */
   /** 8-bit sRGB crop of the (retouched) source; rect in image units; `px` is the crop's rect in preview source pixels. */
-  sourceCrop(x: number, y: number, w: number, h: number, maxSide: number): Promise<{ width: number; height: number; data: Uint8Array; px: { x: number; y: number; w: number; h: number }; srcW: number; srcH: number }> {
-    return this.request({ type: 'sourceCrop', x, y, w, h, maxSide });
+  sourceCrop(x: number, y: number, w: number, h: number, maxSide: number, until?: string): Promise<{ width: number; height: number; data: Uint8Array; px: { x: number; y: number; w: number; h: number }; srcW: number; srcH: number }> {
+    return this.request({ type: 'sourceCrop', x, y, w, h, maxSide, until });
   }
   pickSource(size: number, geo?: Look['geo']): Promise<{ width: number; height: number; data: Uint8Array }> { return this.request({ type: 'pickSource', size, geo }); }
 

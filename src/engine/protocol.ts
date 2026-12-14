@@ -23,7 +23,7 @@ export type ToWorker =
   | { type: 'stats'; reqId: number }
   | { type: 'straighten'; reqId: number }
   | { type: 'pickSource'; reqId: number; size: number; geo?: Look['geo'] }
-  | { type: 'sourceCrop'; reqId: number; x: number; y: number; w: number; h: number; maxSide: number }
+  | { type: 'sourceCrop'; reqId: number; x: number; y: number; w: number; h: number; maxSide: number; until?: string }
   | { type: 'export'; reqId: number; source: { kind: 'blob'; blob: Blob } | { kind: 'raw'; frame: RawFrame }; look: Look; maxSide: number; format: ExportFormat; quality: number }
   | { type: 'release' };
 

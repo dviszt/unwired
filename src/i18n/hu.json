@@ -357,7 +357,6 @@
   "mask.part.separate": "Külön maszk minden részhez",
   "mask.part.create": "Létrehozás",
   "remove.title": "Eltávolítás",
-  "remove.hint": "Fesd át, amit el szeretnél tüntetni",
   "remove.size": "Méret",
   "remove.cancel": "Eltávolítás elvetése",
   "remove.accept": "Eltávolítás kész",
@@ -367,5 +366,18 @@
   "remove.count": "{n} eltávolítás",
   "remove.tooBig": "Ez túl nagy terület egyszerre. Fesd át kisebb részletekben.",
   "remove.done": "Eltávolítva",
-  "remove.empty": "Fesd át a képen, amit el szeretnél tüntetni."
+  "remove.empty": "Fesd át a képen, amit el szeretnél tüntetni.",
+  "remove.mode.remove": "Eltávolítás",
+  "remove.mode.heal": "Javítás",
+  "remove.mode.clone": "Klónozás",
+  "remove.hint.remove": "Fesd át, amit el szeretnél tüntetni",
+  "remove.hint.heal": "Fesd át a foltot: a környezetéből javítja, a színt illesztve",
+  "remove.hint.clone": "Fesd át: egy másik részt másol rá pontosan",
+  "remove.dragSource": "Húzd a forrást máshová, ha nem tetszik",
+  "remove.healing": "Javítás…",
+  "remove.cloning": "Klónozás…",
+  "mask.people.who": "Kik",
+  "mask.people.everyone": "Mindenki",
+  "mask.people.n": "{n}. személy",
+  "mask.people.separate": "Külön maszk minden személyhez"
 }

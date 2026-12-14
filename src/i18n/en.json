@@ -357,7 +357,6 @@
   "mask.part.separate": "Separate mask for each part",
   "mask.part.create": "Create",
   "remove.title": "Remove",
-  "remove.hint": "Paint over what you want to remove",
   "remove.size": "Size",
   "remove.cancel": "Discard removals",
   "remove.accept": "Done removing",
@@ -367,5 +366,18 @@
   "remove.count": "{n} removals",
   "remove.tooBig": "That area is too large at once. Paint it in smaller parts.",
   "remove.done": "Removed",
-  "remove.empty": "Paint over what you want to remove."
+  "remove.empty": "Paint over what you want to remove.",
+  "remove.mode.remove": "Remove",
+  "remove.mode.heal": "Heal",
+  "remove.mode.clone": "Clone",
+  "remove.hint.remove": "Paint over what you want to remove",
+  "remove.hint.heal": "Paint over the spot: it is fixed from nearby, matching the colour",
+  "remove.hint.clone": "Paint over: another area is copied onto it exactly",
+  "remove.dragSource": "Drag the source elsewhere if you don't like it",
+  "remove.healing": "Healing…",
+  "remove.cloning": "Cloning…",
+  "mask.people.who": "Who",
+  "mask.people.everyone": "Everyone",
+  "mask.people.n": "Person {n}",
+  "mask.people.separate": "Separate mask for each person"
 }

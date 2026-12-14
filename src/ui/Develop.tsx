@@ -24,8 +24,8 @@ import { WbPicker } from './WbPicker';
 import { MaskRail, ToolRail, NewMaskSheet, PeopleSheet, MaskOptionsSheet, MaskSliders, type BrushTool, type MaskCat, type ToolKey } from './MaskUI';
 import { MaskOverlay } from './MaskOverlay';
 import { newMask, newShape, mid as maskUid, sanitizeMasks, type Mask, type Op, type Shape, type AiModel, type PersonPart } from '../doc/masks';
-import { aiSelect, aiInpaint } from '../engine/aiClient';
-import { sanitizeRetouch, MAX_RETOUCH, type Retouch } from '../doc/retouch';
+import { aiSelect, aiInpaint, aiHeal, type PeopleGroup } from '../engine/aiClient';
+import { sanitizeRetouch, MAX_RETOUCH, type Retouch, type RetouchMode } from '../doc/retouch';
 import { RemoveOverlay } from './RemoveOverlay';
 import { MODELS, netOf, type NetModel } from '../engine/ai';
 import { apply as applyAff, invert as invertAff, outputToSource } from '../engine/geometry';
@@ -123,8 +123,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [maskId, setMaskId] = useState<string | null>(null);
   const [compId, setCompId] = useState<string | null>(null);
   const [maskAdding, setMaskAdding] = useState<Op | 'new' | null>(null);
-  const [peopleFor, setPeopleFor] = useState<Op | 'new' | null>(null);
-  const [aiBusy, setAiBusy] = useState<{ what: MessageKey; net: NetModel; phase: 'download' | 'run'; pct: number } | null>(null);
+  const [peopleFor, setPeopleFor] = useState<{ op: Op | 'new'; token: string; persons: { thumb: string }[] } | null>(null);
+  const [aiBusy, setAiBusy] = useState<{ what: MessageKey; net: NetModel | 'heal'; phase: 'download' | 'run'; pct: number } | null>(null);
   const [maskCat, setMaskCat] = useState<MaskCat | null>(null);   // local sliders open only for a tapped category
   const [maskSheet, setMaskSheet] = useState(false);              // the selected mask's options
   const [toolOpen, setToolOpen] = useState<ToolKey | null>(null);
@@ -148,6 +148,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   // remove tool
   const removeEntry = useRef<Retouch[] | undefined>(undefined);
   const [rmSize, setRmSize] = useState(30);
+  const [rmMode, setRmMode] = useState<RetouchMode>('remove');
   const [rmStroke, setRmStroke] = useState<{ pts: number[]; r: number } | null>(null);
   const [rmSel, setRmSel] = useState<string | null>(null);
   const [rmPins, setRmPins] = useState(true);
@@ -274,32 +275,49 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
     setMaskAdding(null); setMaskPick(false); setMaskCat(null); setToolOpen(null);
     if (kind === 'luma' || kind === 'color') void ensurePickImg();
   };
-  const createAi = async (model: AiModel, parts?: PersonPart[], separate = false, adding = maskAdding) => {
+  const createAi = async (model: AiModel, adding = maskAdding) => {
     const r = renderer.current;
     if (!r || aiBusy) return;
-    if (model === 'people' && !parts) { setPeopleFor(adding ?? 'new'); setMaskAdding(null); return; }
     const what = `mask.kind.${model}` as MessageKey;
-    setMaskAdding(null); setPeopleFor(null);
+    setMaskAdding(null);
     setAiBusy({ what, net: netOf(model), phase: 'run', pct: -1 });
     try {
-      const groups = parts ? (separate ? parts.map((p) => [p]) : [parts]) : undefined;
-      const res = await aiSelect(r, model, (p) => setAiBusy({ what, net: netOf(model), phase: p.phase, pct: p.total ? p.done / p.total : -1 }), groups);
-      const found = res.images.map((im, i) => ({ ...im, parts: groups?.[i] })).filter((im) => im.coverage >= 0.002 && im.coverage <= 0.998);
+      const token = model === 'people' ? maskUid('p') : undefined;
+      const res = await aiSelect(r, model, (p) => setAiBusy({ what, net: p.net ?? netOf(model), phase: p.phase, pct: p.total ? p.done / p.total : -1 }), undefined, token);
+      if (res.coverage < 0.002 || res.coverage > 0.998) { showToast(t('ai.empty', { what: t(what) })); if (!masks.length) setMaskAdding('new'); return; }
+      // people: first show who was found, then the person picks people and parts
+      if (model === 'people') { setPeopleFor({ op: adding ?? 'new', token: token!, persons: res.persons ?? [] }); return; }
+      createMask({ kind: 'ai', model, image: res.image }, adding);
+    } catch (e) { aiError(e); } finally { setAiBusy(null); }
+  };
+  const aiError = (e: unknown) => {
+    logError('ai', e);
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(!navigator.onLine || /fetch|network|model \d/i.test(msg) ? t('ai.offline') : t('ai.failed', { msg }));
+    if (!masks.length) setMaskAdding('new');
+  };
+  const createPeople = async (persons: number[] | undefined, parts: PersonPart[], separate: boolean) => {
+    const r = renderer.current, pf = peopleFor;
+    if (!r || aiBusy || !pf) return;
+    const what = 'mask.kind.people' as MessageKey;
+    setPeopleFor(null);
+    setAiBusy({ what, net: 'people', phase: 'run', pct: -1 });
+    try {
+      const groups: PeopleGroup[] = !separate ? [{ parts, persons }]
+        : persons && persons.length > 1 ? persons.map((p) => ({ parts, persons: [p] }))
+        : parts.map((p) => ({ parts: [p], persons }));
+      const res = await aiSelect(r, 'people', (p) => setAiBusy({ what, net: p.net ?? 'people', phase: p.phase, pct: p.total ? p.done / p.total : -1 }), groups, pf.token);
+      const found = res.images.map((im, i) => ({ ...im, g: groups[i] })).filter((im) => im.coverage >= 0.0005);
       if (!found.length) { showToast(t('ai.empty', { what: t(what) })); if (!masks.length) setMaskAdding('new'); return; }
-      const shapeOf = (im: (typeof found)[number]): Shape => ({ kind: 'ai', model, image: im.image, ...(im.parts ? { parts: im.parts } : {}) });
-      if (found.length === 1 || (adding && adding !== 'new')) createMask(shapeOf(found[0]), adding);
+      const shapeOf = (im: (typeof found)[number]): Shape => ({ kind: 'ai', model: 'people', image: im.image, parts: im.g.parts, ...(im.g.persons ? { persons: im.g.persons } : {}) });
+      if (found.length === 1 || pf.op !== 'new') createMask(shapeOf(found[0]), pf.op);
       else {
         const made = found.slice(0, 8 - masks.length).map((im) => newMask(shapeOf(im), srcW, srcH));
         setMasks([...masks, ...made], 'mask.new');
         const last = made[made.length - 1]; setMaskId(last.id); setCompId(last.components[0].id);
         setMaskPick(false); setMaskCat(null); setToolOpen(null);
       }
-    } catch (e) {
-      logError('ai', e);
-      const msg = e instanceof Error ? e.message : String(e);
-      showToast(!navigator.onLine || /fetch|network|model \d/i.test(msg) ? t('ai.offline') : t('ai.failed', { msg }));
-      if (!masks.length) setMaskAdding('new');
-    } finally { setAiBusy(null); }
+    } catch (e) { aiError(e); } finally { setAiBusy(null); }
   };
   const pasteWithAi = async (params: Partial<BasicParams>, patch: Partial<EffectData>) => {
     const r = renderer.current;
@@ -312,9 +330,9 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           if (c.shape.kind !== 'ai') { comps.push(c); continue; }
           const what = `mask.kind.${c.shape.model}` as MessageKey, model = c.shape.model;
           setAiBusy({ what, net: netOf(model), phase: 'run', pct: -1 });
-          const parts = c.shape.parts;
-          const res = await aiSelect(r, model, (p) => setAiBusy({ what, net: netOf(model), phase: p.phase, pct: p.total ? p.done / p.total : -1 }), parts ? [parts] : undefined);
-          comps.push({ ...c, shape: { kind: 'ai' as const, model, image: res.image, ...(parts ? { parts } : {}) } });
+          const { parts, persons } = c.shape;
+          const res = await aiSelect(r, model, (p) => setAiBusy({ what, net: p.net ?? netOf(model), phase: p.phase, pct: p.total ? p.done / p.total : -1 }), parts ? [{ parts, persons }] : undefined);
+          comps.push({ ...c, shape: { kind: 'ai' as const, model, image: res.image, ...(parts ? { parts } : {}), ...(persons ? { persons } : {}) } });
         }
         out.push({ ...m, components: comps });
       }
@@ -381,40 +399,60 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   // ---- remove: paint over something, it is filled from its surroundings on the phone ----
   const rmRadius = 0.004 + Math.pow(rmSize / 100, 1.5) * 0.09; // image units
   const setRetouch = (next: Retouch[], label: string) => setLook({}, { retouch: next.length ? next : undefined }, label);
-  const runRemove = async (pts: number[], r: number) => {
-    const rd = renderer.current;
-    if (!rd || aiBusy || pts.length < 2) return;
-    if (retouch.length >= MAX_RETOUCH) { showToast(t('remove.tooBig')); return; }
+  /** Builds one fix from a stroke: Remove fills it with the on-device model, Heal / Clone copy from a source spot
+   *  (found automatically, or `offset` in image units). `until`: compute on the photo as it was before that fix. */
+  const computeRetouch = async (pts: number[], r: number, mode: RetouchMode, offset?: [number, number], until?: string): Promise<Omit<Retouch, 'id'>> => {
+    const rd = renderer.current!;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); }
     x0 -= r; y0 -= r; x1 += r; y1 += r;
-    const W = srcW / Lside, H = srcH / Lside;
-    if (Math.max(x1 - x0, y1 - y0) > 0.75) { showToast(t('remove.tooBig')); return; }
-    // context around the hole: about its own size on every side
-    const m = Math.max(0.03, Math.max(x1 - x0, y1 - y0) * 0.9);
-    const cx0 = Math.max(0, x0 - m), cy0 = Math.max(0, y0 - m), cx1 = Math.min(W, x1 + m), cy1 = Math.min(H, y1 + m);
+    const W = srcW / Lside, H = srcH / Lside, D = Math.max(x1 - x0, y1 - y0);
+    if (D > 0.75) throw new Error('tooBig');
+    // context: Remove needs the surroundings; Heal / Clone need room for the source spot
+    let cx0: number, cy0: number, cx1: number, cy1: number;
+    if (mode === 'remove' || !offset) { const m = mode === 'remove' ? Math.max(0.03, D * 0.9) : Math.max(0.02, D * 2.6); cx0 = x0 - m; cy0 = y0 - m; cx1 = x1 + m; cy1 = y1 + m; }
+    else { const m = Math.max(0.01, D * 0.3); cx0 = Math.min(x0, x0 + offset[0]) - m; cy0 = Math.min(y0, y0 + offset[1]) - m; cx1 = Math.max(x1, x1 + offset[0]) + m; cy1 = Math.max(y1, y1 + offset[1]) + m; }
+    cx0 = Math.max(0, cx0); cy0 = Math.max(0, cy0); cx1 = Math.min(W, cx1); cy1 = Math.min(H, cy1);
+    const crop = await rd.sourceCrop(cx0, cy0, cx1 - cx0, cy1 - cy0, mode === 'remove' ? 1024 : 2048, until);
+    const L = Math.max(crop.srcW, crop.srcH), u = crop.px.w / L / crop.width; // image units per crop pixel
+    const ox = crop.px.x / L, oy = crop.px.y / L;
+    const cv = new OffscreenCanvas(crop.width, crop.height), cx = cv.getContext('2d')!;
+    cx.strokeStyle = cx.fillStyle = '#fff'; cx.lineCap = cx.lineJoin = 'round'; cx.lineWidth = (2 * r) / u;
+    cx.beginPath();
+    for (let i = 0; i < pts.length; i += 2) { const a = (pts[i] - ox) / u, b = (pts[i + 1] - oy) / u; if (i) cx.lineTo(a, b); else cx.moveTo(a, b); }
+    if (pts.length === 2) { cx.arc((pts[0] - ox) / u, (pts[1] - oy) / u, r / u, 0, Math.PI * 2); cx.fill(); } else cx.stroke();
+    const id = cx.getImageData(0, 0, crop.width, crop.height).data, hole = new Uint8Array(crop.width * crop.height);
+    for (let i = 0; i < hole.length; i++) hole[i] = id[i * 4 + 3] > 96 ? 255 : 0;
     const what = 'remove.title' as MessageKey;
-    setAiBusy({ what, net: 'remove', phase: 'run', pct: -1 });
+    const res = mode === 'remove'
+      ? await aiInpaint(crop, hole, (p) => setAiBusy({ what, net: 'remove', phase: p.phase, pct: p.total ? p.done / p.total : -1 }))
+      : await aiHeal(crop, hole, mode, offset ? [offset[0] / u, offset[1] / u] : undefined);
+    const q = (v: number) => Math.round(v * 1e5) / 1e5;
+    return { x: ox + res.x * u, y: oy + res.y * u, w: res.w * u, h: res.h * u, image: res.image, mode, pts: pts.map(q), r: q(r),
+      ...(res.dx !== undefined ? { dx: q(res.dx * u), dy: q(res.dy! * u) } : {}) };
+  };
+  const retouchError = (e: unknown) => {
+    logError('remove', e);
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(msg === 'tooBig' ? t('remove.tooBig') : !navigator.onLine || /fetch|network|model \d/i.test(msg) ? t('ai.offline') : t('ai.failed', { msg }));
+  };
+  const runRemove = async (pts: number[], r: number) => {
+    if (!renderer.current || aiBusy || pts.length < 2) return;
+    if (retouch.length >= MAX_RETOUCH) { showToast(t('remove.tooBig')); return; }
+    setAiBusy({ what: 'remove.title', net: rmMode === 'remove' ? 'remove' : 'heal', phase: 'run', pct: -1 });
     try {
-      const crop = await rd.sourceCrop(cx0, cy0, cx1 - cx0, cy1 - cy0, 1024);
-      const L = Math.max(crop.srcW, crop.srcH), u = crop.px.w / L / crop.width; // image units per crop pixel
-      const ox = crop.px.x / L, oy = crop.px.y / L;
-      const cv = new OffscreenCanvas(crop.width, crop.height), cx = cv.getContext('2d')!;
-      cx.strokeStyle = cx.fillStyle = '#fff'; cx.lineCap = cx.lineJoin = 'round'; cx.lineWidth = (2 * r) / u;
-      cx.beginPath();
-      for (let i = 0; i < pts.length; i += 2) { const a = (pts[i] - ox) / u, b = (pts[i + 1] - oy) / u; if (i) cx.lineTo(a, b); else cx.moveTo(a, b); }
-      if (pts.length === 2) { cx.arc((pts[0] - ox) / u, (pts[1] - oy) / u, r / u, 0, Math.PI * 2); cx.fill(); } else cx.stroke();
-      const id = cx.getImageData(0, 0, crop.width, crop.height).data, hole = new Uint8Array(crop.width * crop.height);
-      for (let i = 0; i < hole.length; i++) hole[i] = id[i * 4 + 3] > 96 ? 255 : 0;
-      const res = await aiInpaint(crop, hole, (p) => setAiBusy({ what, net: 'remove', phase: p.phase, pct: p.total ? p.done / p.total : -1 }));
-      const item: Retouch = { id: maskUid('r'), x: ox + res.x * u, y: oy + res.y * u, w: res.w * u, h: res.h * u, image: res.image };
-      setRetouch([...retouch, item], 'remove.add');
-      setRmSel(null);
-    } catch (e) {
-      logError('remove', e);
-      const msg = e instanceof Error ? e.message : String(e);
-      showToast(!navigator.onLine || /fetch|network|model \d/i.test(msg) ? t('ai.offline') : t('ai.failed', { msg }));
-    } finally { setAiBusy(null); setRmStroke(null); }
+      const item: Retouch = { id: maskUid('r'), ...(await computeRetouch(pts, r, rmMode)) };
+      setRetouch([...retouch, item], `remove.${rmMode}`);
+      setRmSel(rmMode === 'remove' ? null : item.id);
+    } catch (e) { retouchError(e); } finally { setAiBusy(null); setRmStroke(null); }
+  };
+  const moveSource = async (item: Retouch, dx: number, dy: number) => {
+    if (!renderer.current || aiBusy || !item.pts || !item.r || (item.mode !== 'heal' && item.mode !== 'clone')) return;
+    setAiBusy({ what: 'remove.title', net: 'heal', phase: 'run', pct: -1 });
+    try {
+      const next = { ...item, ...(await computeRetouch(item.pts, item.r, item.mode, [dx, dy], item.id)) };
+      setRetouch(retouch.map((x) => (x.id === item.id ? next : x)), 'remove.source');
+    } catch (e) { retouchError(e); } finally { setAiBusy(null); }
   };
   const rmStrokeRef = useRef<{ pts: number[]; last: [number, number] | null } | null>(null);
   const removeHandlers = mode === 'remove' && !aiBusy && !loading ? {
@@ -637,11 +675,16 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       </>}
     </>;
   } else if (mode === 'remove') {
-    panelH = 136;
+    panelH = 180;
     const sel = retouch.find((r) => r.id === rmSel);
     body = <>
+      <div className="rm-tabs" role="tablist" style={active ? { opacity: 0 } : undefined}>
+        {(['remove', 'heal', 'clone'] as RetouchMode[]).map((m) => (
+          <button key={m} role="tab" aria-pressed={rmMode === m} onClick={() => { setRmMode(m); setRmSel(null); }}>{t(`remove.mode.${m}` as MessageKey)}</button>
+        ))}
+      </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 40, padding: '0 4px', color: 'var(--text-muted)', fontSize: 14, ...(active ? { opacity: 0 } : null) }}>
-        <span style={{ flex: 1 }}>{retouch.length ? t('remove.count', { n: retouch.length }) : t('remove.hint')}</span>
+        <span style={{ flex: 1 }}>{sel && (sel.mode === 'heal' || sel.mode === 'clone') ? t('remove.dragSource') : retouch.length ? t('remove.count', { n: retouch.length }) : t(`remove.hint.${rmMode}` as MessageKey)}</span>
         {sel && <button className="icon-btn" aria-label={t('remove.delete')} onClick={() => { setRetouch(retouch.filter((r) => r.id !== sel.id), 'remove.delete'); setRmSel(null); }}><IconTrash /></button>}
       </div>
       <Slider id="rm-size" label={t('remove.size')} value={rmSize} min={1} max={100} step={1} digits={0} defaultValue={30}
@@ -763,7 +806,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       onChange={(sh) => updateComp(sh, 'mask.shape', `mask.${curComp.id}.shape`)} onEnd={endGesture} />
   ) : undefined;
   const removeOverlayEl = mode === 'remove' ? ({ zoom }: { zoom: number; pinching: boolean }) => (
-    <RemoveOverlay zoom={zoom} toDisp={toDisp} stroke={rmStroke} rToDisp={(r) => (r * Lside) / outSz.w} pins={rmPins && !rmStroke && !aiBusy ? retouch : null} selected={rmSel} onSelect={setRmSel} />
+    <RemoveOverlay zoom={zoom} toDisp={toDisp} toImg={toImg} onSource={(r, dx, dy) => void moveSource(r, dx, dy)} stroke={rmStroke} rToDisp={(r) => (r * Lside) / outSz.w} pins={rmPins && !rmStroke && !aiBusy ? retouch : null} selected={rmSel} onSelect={setRmSel} />
   ) : undefined;
   const pickerOverlay = ({ zoom }: { zoom: number; pinching: boolean }) => pick && (
     <WbPicker x={pick.x} y={pick.y} zoom={zoom} rgb={pick.rgb} clipped={pick.clipped} labels={{ accept: t('wb.accept'), warn: t('wb.tooBright'), hint: t('wb.hint') }}
@@ -824,7 +867,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           <div className="ai-busy" role="status" aria-live="polite">
             <div className="ai-spin" aria-hidden="true" />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div>{aiBusy.phase === 'download' ? t('ai.download', { mb: (MODELS[aiBusy.net].bytes / 1e6).toFixed(1) }) : aiBusy.net === 'remove' ? t('remove.running') : t('ai.running', { what: t.lang === 'en' ? t(aiBusy.what).toLowerCase() : t(aiBusy.what) })}</div>
+              <div>{aiBusy.phase === 'download' ? t('ai.download', { mb: (MODELS[aiBusy.net === 'heal' ? 'remove' : aiBusy.net].bytes / 1e6).toFixed(1) }) : aiBusy.net === 'remove' || aiBusy.net === 'heal' ? t(rmMode === 'clone' ? 'remove.cloning' : rmMode === 'heal' ? 'remove.healing' : 'remove.running') : t('ai.running', { what: t.lang === 'en' ? t(aiBusy.what).toLowerCase() : t(aiBusy.what) })}</div>
               {aiBusy.phase === 'download' && <div className="ai-bar"><i style={{ width: `${Math.round(Math.max(0, aiBusy.pct) * 100)}%` }} /></div>}
               <small>{t('ai.note')}</small>
             </div>
@@ -919,7 +962,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         </div>
       )}
 
-      {mode === 'mask' && peopleFor && <PeopleSheet single={peopleFor !== 'new'} onCreate={(parts, sep) => void createAi('people', parts, sep, peopleFor)}
+      {mode === 'mask' && peopleFor && <PeopleSheet single={peopleFor.op !== 'new'} persons={peopleFor.persons} onCreate={(who, parts, sep) => void createPeople(who, parts, sep)}
         onClose={() => { setPeopleFor(null); if (!masks.length) setMaskAdding('new'); }} />}
       {mode === 'mask' && maskAdding && <NewMaskSheet op={maskAdding} onCreate={(k) => createMask(k)} onAi={(m) => void createAi(m)}
         onClose={() => { setMaskAdding(null); if (!masks.length) leaveMask(true); }} />}
