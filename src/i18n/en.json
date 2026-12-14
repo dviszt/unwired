@@ -102,5 +102,7 @@
   "unit.gb": "{value} GB",
   "count.photos": "{n, plural, one {# photo} other {# photos}}",
   "settings.on": "On",
-  "settings.off": "Off"
+  "settings.off": "Off",
+  "develop.tab.effects": "Effects",
+  "develop.auto.short": "Auto"
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../commands/store';
-import { useT, type MessageKey } from '../i18n';
+import { useT, formatSigned, type MessageKey } from '../i18n';
 import { basicParamsOf, BASIC_DEFAULTS, type BasicParams } from '../doc/model';
 import { Renderer, decodePreview } from '../engine/renderer';
 import { autoFromBlob } from '../engine/auto';
@@ -8,13 +8,14 @@ import * as storage from '../io/storage';
 import { budgetFor, type DeviceCaps } from '../util/caps';
 import { logError } from '../util/log';
 import { Preview } from './Preview';
-import { Slider } from './Slider';
+import { Slider, type Track } from './Slider';
 import { Histogram, type Hist } from './Histogram';
 import { ExportSheet, type ExportRequest } from './ExportSheet';
-import { IconBack, IconUndo, IconRedo, IconSun, IconLayers, IconPlay, IconAuto, IconCompare, IconClip } from './icons';
+import { IconBack, IconUndo, IconRedo, IconSun, IconLayers, IconPlay, IconAuto, IconCompare, IconClip, IconThermo, IconEffects, IconDetail, IconOptics, IconMask } from './icons';
 
-type Tab = 'light' | 'color' | 'detail' | 'optics' | 'mask';
-const SLIDERS: Record<'light' | 'color', { key: keyof BasicParams; min: number; max: number; step: number; digits: number }[]> = {
+type Tab = 'light' | 'color' | 'effects' | 'detail' | 'optics' | 'mask';
+type SliderDef = { key: keyof BasicParams; min: number; max: number; step: number; digits: number; track?: Track };
+const SLIDERS: Record<'light' | 'color', SliderDef[]> = {
   light: [
     { key: 'exposure', min: -5, max: 5, step: 0.01, digits: 2 },
     { key: 'contrast', min: -100, max: 100, step: 1, digits: 0 },
@@ -24,13 +25,17 @@ const SLIDERS: Record<'light' | 'color', { key: keyof BasicParams; min: number; 
     { key: 'blacks', min: -100, max: 100, step: 1, digits: 0 }
   ],
   color: [
-    { key: 'temperature', min: -100, max: 100, step: 1, digits: 0 },
-    { key: 'tint', min: -100, max: 100, step: 1, digits: 0 },
-    { key: 'vibrance', min: -100, max: 100, step: 1, digits: 0 },
-    { key: 'saturation', min: -100, max: 100, step: 1, digits: 0 }
+    { key: 'temperature', min: -100, max: 100, step: 1, digits: 0, track: 'temp' },
+    { key: 'tint', min: -100, max: 100, step: 1, digits: 0, track: 'tint' },
+    { key: 'vibrance', min: -100, max: 100, step: 1, digits: 0, track: 'sat' },
+    { key: 'saturation', min: -100, max: 100, step: 1, digits: 0, track: 'sat' }
   ]
 };
-const SOON: Record<'detail' | 'optics' | 'mask', string> = { detail: 'M2', optics: 'M2', mask: 'M5' };
+const SOON: Record<'effects' | 'detail' | 'optics' | 'mask', string> = { effects: 'M2', detail: 'M2', optics: 'M2', mask: 'M5' };
+const CATS: { id: Tab; icon: (p: any) => JSX.Element }[] = [
+  { id: 'light', icon: IconSun }, { id: 'color', icon: IconThermo }, { id: 'effects', icon: IconEffects },
+  { id: 'detail', icon: IconDetail }, { id: 'optics', icon: IconOptics }, { id: 'mask', icon: IconMask }
+];
 
 export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const t = useT();
@@ -40,6 +45,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [holdOriginal, setHoldOriginal] = useState(false);
   const [compare, setCompare] = useState(false);
   const [clipping, setClipping] = useState(false);
+  const [active, setActive] = useState<keyof BasicParams | null>(null);
   const [loading, setLoading] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState<{ percent: number; phase: 'render' | 'encode' } | null>(null);
@@ -130,51 +136,58 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   };
 
   const saveLabel = save === 'saving' || save === 'pending' ? t('saving') : save === 'error' ? t('error.generic') : t('saved');
-  const tabs: Tab[] = ['light', 'color', 'detail', 'optics', 'mask'];
+  const dim = active ? { opacity: 0, pointerEvents: 'none' as const } : undefined;
+  const fade = { transition: 'opacity .15s' };
+  const activeDef = active ? [...SLIDERS.light, ...SLIDERS.color].find((d) => d.key === active) : undefined;
+  const toggleStyle = (on: boolean) => (on ? { color: 'var(--volt)', background: 'var(--surface-2)' } : undefined);
 
   return (
     <div className="app">
-      <header className="hdr">
+      <header className="hdr" style={{ ...fade, ...dim }}>
         <button className="icon-btn" aria-label={t('common.back')} onClick={() => void leave()}><IconBack /></button>
-        <h1 className="hdr-title">{project.name}</h1>
+        <h1 className="hdr-title" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{project.name}</h1>
+        <span style={{ flex: 1 }} />
         <button className="icon-btn" aria-label={t('common.undo')} disabled={!canUndo} onClick={undo}><IconUndo /></button>
         <button className="icon-btn" aria-label={t('common.redo')} disabled={!canRedo} onClick={redo}><IconRedo /></button>
-        <button className="btn btn-primary" onClick={() => { setExportResult(null); setExportOpen(true); }} disabled={loading}>{t('export.title')}</button>
+        <button className="icon-btn" aria-label={t('develop.beforeAfter')} aria-pressed={compare} onClick={() => setCompare((v) => !v)} style={toggleStyle(compare)}><IconCompare /></button>
+        <button className="icon-btn" aria-label={t('develop.clipping')} aria-pressed={clipping} onClick={() => setClipping((v) => !v)} style={toggleStyle(clipping)}><IconClip /></button>
+        <button className="btn btn-primary" onClick={() => { setExportResult(null); setExportOpen(true); }} disabled={loading} style={{ padding: '0 12px' }}>{t('export.title')}</button>
       </header>
 
       <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo}>
-        <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', gap: 6, pointerEvents: 'none' }}>
+        <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', gap: 6, pointerEvents: 'none', ...fade, ...dim }}>
           <span className="chip">{(asset?.mime.split('/')[1] || 'img').toUpperCase().replace('JPEG', 'JPG')}</span>
           {(holdOriginal || compare) && <span className="chip" style={{ background: 'var(--volt)', color: 'var(--on-volt)' }}>{t('develop.holdForOriginal')}</span>}
           {readOnly && <span className="chip">read-only</span>}
         </div>
-        <div style={{ position: 'absolute', right: 12, top: 12, pointerEvents: 'none' }}><Histogram data={hist} label={t('develop.histogram')} /></div>
-        <span className="chip" aria-live="polite" style={{ position: 'absolute', left: 12, bottom: 12, pointerEvents: 'none', color: 'var(--text-muted)' }}>{saveLabel}</span>
+        <div style={{ position: 'absolute', right: 12, top: 12, pointerEvents: 'none', ...fade, ...dim }}><Histogram data={hist} label={t('develop.histogram')} /></div>
+        {activeDef && (
+          <div aria-live="polite" style={{ position: 'absolute', left: '50%', top: 12, transform: 'translateX(-50%)', padding: '6px 12px', borderRadius: 'var(--radius-md)', background: 'rgba(16,17,20,.86)', fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', pointerEvents: 'none' }}>
+            {t(`develop.param.${activeDef.key}` as MessageKey)}: <span className="mono" style={{ color: 'var(--volt)' }}>{formatSigned(t.lang, params[activeDef.key], activeDef.digits)}</span>
+          </div>
+        )}
+        <span className="chip" aria-live="polite" style={{ position: 'absolute', left: 12, bottom: 12, pointerEvents: 'none', color: 'var(--text-muted)', ...fade, ...dim }}>{saveLabel}</span>
         {loading && <div role="status" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>{t('develop.opening')}</div>}
       </Preview>
 
-      <div className="tabs" role="tablist">
-        {tabs.map((k) => <button key={k} role="tab" className="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t(`develop.tab.${k}` as MessageKey)}</button>)}
-      </div>
-
-      <div style={{ background: 'var(--surface-1)', padding: '10px 20px 4px', minHeight: 268, display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {(tab === 'light' || tab === 'color') ? SLIDERS[tab].map((s) => (
-          <Slider key={s.key} id={`s-${s.key}`} label={t(`develop.param.${s.key}` as MessageKey)} value={params[s.key]} min={s.min} max={s.max} step={s.step} digits={s.digits}
-            onChange={(v) => setBasic(s.key, v)} onEnd={endGesture} />
+      <div className="dev-panel" style={{ background: active ? 'transparent' : 'var(--surface-1)', ...fade }}>
+        {(tab === 'light' || tab === 'color') ? SLIDERS[tab].map((d) => (
+          <Slider key={d.key} id={`s-${d.key}`} label={t(`develop.param.${d.key}` as MessageKey)} value={params[d.key]} min={d.min} max={d.max} step={d.step} digits={d.digits} track={d.track}
+            hidden={!!active && active !== d.key} onActive={(on) => setActive(on ? d.key : null)} onChange={(v) => setBasic(d.key, v)} onEnd={endGesture} />
         )) : (
           <p className="muted" style={{ margin: 'auto', textAlign: 'center' }}>{t('develop.tabSoon', { version: SOON[tab] })}</p>
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '8px 20px 12px', background: 'var(--surface-1)' }}>
-        <button className="btn btn-secondary" onClick={auto} disabled={loading || readOnly}><IconAuto width={18} height={18} />{t('develop.auto')}</button>
-        <button className="btn btn-secondary" aria-pressed={compare} onClick={() => setCompare((v) => !v)}
-          style={compare ? { borderColor: 'var(--volt)', color: 'var(--volt)' } : undefined}><IconCompare width={18} height={18} />{t('develop.beforeAfter')}</button>
-        <button className="btn btn-secondary" aria-pressed={clipping} onClick={() => setClipping((v) => !v)}
-          style={clipping ? { borderColor: 'var(--volt)', color: 'var(--volt)' } : undefined}><IconClip width={18} height={18} />{t('develop.clipping')}</button>
+      <div className="cat-bar" role="tablist" aria-label={t('workspace.develop')} style={{ ...fade, ...dim }}>
+        <button className="cat" onClick={auto} disabled={loading || readOnly}><IconAuto />{t('develop.auto.short')}</button>
+        <span aria-hidden="true" style={{ width: 1, alignSelf: 'stretch', margin: '10px 2px', background: 'var(--surface-2)', flex: '0 0 1px' }} />
+        {CATS.map(({ id, icon: Icon }) => (
+          <button key={id} role="tab" className="cat" aria-selected={tab === id} onClick={() => setTab(id)}><Icon />{t(`develop.tab.${id}` as MessageKey)}</button>
+        ))}
       </div>
 
-      <nav className="nav" aria-label={t('workspace.develop')}>
+      <nav className="nav" aria-label={t('workspace.develop')} style={{ ...fade, ...dim }}>
         <button className="nav-item" aria-current="page"><IconSun />{t('workspace.develop')}</button>
         <button className="nav-item" disabled title={t('library.soon', { version: 'M3' })}><IconLayers />{t('workspace.compose')}</button>
         <button className="nav-item" disabled title={t('library.soon', { version: 'M4' })}><IconPlay />{t('workspace.animate')}</button>

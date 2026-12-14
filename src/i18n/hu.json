@@ -102,5 +102,7 @@
   "unit.gb": "{value} GB",
   "count.photos": "{n, plural, one {# fotó} other {# fotó}}",
   "settings.on": "Be",
-  "settings.off": "Ki"
+  "settings.off": "Ki",
+  "develop.tab.effects": "Effektek",
+  "develop.auto.short": "Auto"
 }
