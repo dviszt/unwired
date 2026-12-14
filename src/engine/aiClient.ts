@@ -48,3 +48,8 @@ export function aiInpaint(crop: { width: number; height: number; data: Uint8Arra
 export function aiHeal(crop: { width: number; height: number; data: Uint8Array }, hole: Uint8Array, mode: 'heal' | 'clone', offset?: [number, number]) {
   return request<InpaintResult>({ type: 'heal', mode, offset, width: crop.width, height: crop.height, data: crop.data, hole }, [crop.data.buffer, hole.buffer]);
 }
+
+/** Same as aiSelect, on given pixels (RGBA, ≤ 1024 px) instead of the develop renderer's photo. */
+export function aiSelectPixels(data: Uint8Array, width: number, height: number, model: AiModel, onProgress?: (p: AiProgress) => void, groups?: PeopleGroup[], token?: string) {
+  return request<AiResult>({ type: 'run', model, groups, token, width, height, data }, [data.buffer], onProgress);
+}

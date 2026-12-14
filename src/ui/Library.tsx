@@ -5,6 +5,7 @@ import { useT, formatDate } from '../i18n';
 import * as storage from '../io/storage';
 import { logError } from '../util/log';
 import { Wordmark, Mark } from './Brand';
+import { NewCanvasSheet } from './paint/NewCanvas';
 import { IconSettings, IconSun, IconLayers, IconPlay, IconPlus, IconTrash } from './icons';
 
 export function Library({ refreshKey }: { refreshKey: number }) {
@@ -13,6 +14,7 @@ export function Library({ refreshKey }: { refreshKey: number }) {
   const [items, setItems] = useState<(storage.ProjectSummary & { thumb?: string })[] | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [newCanvas, setNewCanvas] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   const load = async () => {
@@ -58,7 +60,7 @@ export function Library({ refreshKey }: { refreshKey: number }) {
       <div style={{ flex: '1 1 auto', overflowY: 'auto', paddingBottom: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '0 20px' }}>
           <StartCard icon={<IconSun />} accent title={t('library.start.develop')} desc={t('library.start.develop.desc')} onClick={() => input.current?.click()} />
-          <StartCard icon={<IconLayers />} title={t('library.start.compose')} desc={t('library.soon', { version: 'M3' })} disabled />
+          <StartCard icon={<IconLayers />} title={t('library.start.compose')} desc={t('library.start.compose.desc')} onClick={() => setNewCanvas(true)} />
           <StartCard icon={<IconPlay />} title={t('library.start.animate')} desc={t('library.soon', { version: 'M4' })} disabled />
         </div>
 
@@ -87,6 +89,7 @@ export function Library({ refreshKey }: { refreshKey: number }) {
 
       <div style={{ padding: '12px 20px 20px' }}>
         <button className="btn btn-primary btn-block" disabled={busy} onClick={() => input.current?.click()}><IconPlus width={20} height={20} />{t('library.import')}</button>
+        {newCanvas && <NewCanvasSheet onClose={() => setNewCanvas(false)} />}
         <input ref={input} type="file" accept={[...PHOTO_TYPES, ...RAW_EXTENSIONS.map((e) => '.' + e)].join(',')} multiple hidden onChange={(e) => void onFiles(e.target.files)} />
       </div>
     </div>

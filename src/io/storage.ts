@@ -135,6 +135,8 @@ export async function openProject(id: string): Promise<LoadResult & { recoveredF
 
 export async function writeAsset(projectId: string, path: string, data: Blob) { await be().write(`${folder(projectId)}/${path}`, data); }
 export async function readAsset(projectId: string, path: string) { return be().read(`${folder(projectId)}/${path}`); }
+export async function removeAsset(projectId: string, path: string) { if (!path.includes('..')) await be().remove(`${folder(projectId)}/${path}`); }
+export async function listAssets(projectId: string, dir: string) { return be().list(`${folder(projectId)}/${dir}`); }
 export async function writeThumb(projectId: string, data: Blob) { await be().write(`${folder(projectId)}/cache/thumb.jpg`, data); }
 export async function readThumb(projectId: string) { return be().read(`${folder(projectId)}/cache/thumb.jpg`); }
 export async function deleteProject(id: string) { await be().remove(folder(id), true); }

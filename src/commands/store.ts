@@ -5,7 +5,7 @@ import { isRawFile, rawInfo, extOf } from '../io/raw';
 import * as storage from '../io/storage';
 import { logError } from '../util/log';
 
-export type Screen = 'library' | 'develop' | 'settings';
+export type Screen = 'library' | 'develop' | 'settings' | 'paint' | 'motion';
 export type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
 
 interface AppState {
@@ -88,7 +88,7 @@ export const useApp = create<AppState>((set, get) => {
       await get().flush();
       const res = await storage.openProject(id);
       history = new History(res.project);
-      set({ project: res.project, readOnly: res.readOnly, canUndo: false, canRedo: false, save: 'saved', screen: 'develop' });
+      set({ project: res.project, readOnly: res.readOnly, canUndo: false, canRedo: false, save: 'saved', screen: res.project.workspace === 'compose' ? 'paint' : res.project.workspace === 'animate' ? 'motion' : 'develop' });
     },
 
     importPhoto: async (file) => {

@@ -8,6 +8,7 @@ import { useT } from '../i18n';
 import { Splash } from '../ui/Splash';
 import { Library } from '../ui/Library';
 import { Develop } from '../ui/Develop';
+import { Paint } from '../ui/paint/Paint';
 import { Settings, SPLASH_KEY } from '../ui/Settings';
 
 export function App() {
@@ -43,7 +44,7 @@ export function App() {
   useEffect(() => {
     if (screen !== 'library') {
       window.history.pushState({ uw: screen }, '');
-      const onPop = () => { const s = useApp.getState(); if (s.screen === 'develop') void s.close(); else s.go('library'); };
+      const onPop = () => { const s = useApp.getState(); if (s.screen === 'develop' || s.screen === 'paint' || s.screen === 'motion') void s.close(); else s.go('library'); };
       window.addEventListener('popstate', onPop);
       return () => window.removeEventListener('popstate', onPop);
     }
@@ -56,6 +57,7 @@ export function App() {
     <>
       {loaded && screen === 'library' && <Library refreshKey={refresh} />}
       {loaded && screen === 'develop' && <Develop caps={caps} />}
+      {loaded && screen === 'paint' && <Paint />}
       {loaded && screen === 'settings' && <Settings caps={caps} />}
       {showSplash && <Splash loaded={loaded} onDone={done} />}
       {toast && <div className="toast" role="status">{toast}</div>}

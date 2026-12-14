@@ -12,6 +12,8 @@
 | JetBrains Mono (via @fontsource/jetbrains-mono) | 5.1.0 | SIL OFL 1.1 | https://www.jetbrains.com/lp/mono |
 | libraw-wasm | 1.6.0 | ISC | https://github.com/ybouane/LibRaw-Wasm |
 | LibRaw (inside libraw-wasm) | 0.21 | LGPL 2.1 or CDDL 1.0 (used under LGPL) | https://www.libraw.org |
+| ag-psd (PSD read / write) | 34.2.6 | MIT | https://github.com/Agamnentzar/ag-psd |
+| mp4-muxer (MP4 export) | 5.2.2 | MIT | https://github.com/Vanilagy/mp4-muxer |
 | ONNX Runtime Web | 1.22.0 | MIT | https://github.com/microsoft/onnxruntime |
 | U²-Net-p model (subject / background selection) | 2020 weights, ONNX export | Apache 2.0 | https://github.com/xuebinqin/U-2-Net (ONNX: https://huggingface.co/BritishWerewolf/U-2-Netp) |
 | MediaPipe Selfie Multiclass Segmentation (people and their parts) | 256 × 256 float32, converted to ONNX | Apache 2.0 | https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter |
