@@ -275,15 +275,16 @@ function renderSmall(w: number, h: number, look: Look | null, opts: RenderOpts =
   return flipRows(px, w, h);
 }
 /** Like renderSmall, with orientation, straighten and crop applied; the long side of the result is at most `size`. */
-function renderSmallGeo(size: number, look: Look | null): { px: Uint8Array; w: number; h: number } {
+function renderSmallGeo(size: number, look: Look | null, original = false): { px: Uint8Array; w: number; h: number } {
   const g = activeGeo(look);
-  if (!g) { const { w, h } = smallSize(size); return { px: renderSmall(w, h, look), w, h }; }
+  const opts = { original, clipping: false };
+  if (!g) { const { w, h } = smallSize(size); return { px: renderSmall(w, h, look, opts), w, h }; }
   // develop at a size where the cropped output is about `size` on its long side
   const full = outputSize(srcW, srcH, g);
   const k = Math.min(1, size / Math.max(full.w, full.h));
   const sw = Math.max(1, Math.round(srcW * k)), sh = Math.max(1, Math.round(srcH * k));
   const G = target('hG', sw, sh, 'u8');
-  runPipeline(srcTex!, { x: 0, y: 0, w: sw, h: sh }, { x: 0, y: 0, w: sw, h: sh }, { w: sw, h: sh }, G.fb, { original: false, clipping: false }, look, 'h');
+  runPipeline(srcTex!, { x: 0, y: 0, w: sw, h: sh }, { x: 0, y: 0, w: sw, h: sh }, { w: sw, h: sh }, G.fb, opts, look, 'h');
   const o = outputSize(sw, sh, g);
   const out = target('OUT8', o.w, o.h, 'u8');
   geoPass(G.tex, sw, sh, outputToSource(sw, sh, g, o.w, o.h), out.fb, o.w, o.h);
@@ -465,6 +466,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       case 'thumb': await thumb(m.size, m.reqId, m.look); break;
       case 'stats': stats(m.reqId); break;
       case 'straighten': straighten(m.reqId); break;
+      case 'pickSource': { const r = renderSmallGeo(m.size, { params: { ...DEFAULTS }, geo: m.geo }, true); post({ type: 'pickSource', reqId: m.reqId, width: r.w, height: r.h, data: r.px }, [r.px.buffer]); break; }
       case 'export': await exportImage(m.reqId, m.source, m.look, m.maxSide, m.format, m.quality); break;
       case 'release': if (srcTex) { gl.deleteTexture(srcTex); srcTex = null; } lastLook = null; releasePool(); break;
     }

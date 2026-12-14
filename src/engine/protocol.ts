@@ -19,6 +19,7 @@ export type ToWorker =
   | { type: 'thumb'; size: number; reqId: number; look?: Look }
   | { type: 'stats'; reqId: number }
   | { type: 'straighten'; reqId: number }
+  | { type: 'pickSource'; reqId: number; size: number; geo?: Look['geo'] }
   | { type: 'export'; reqId: number; source: { kind: 'blob'; blob: Blob } | { kind: 'raw'; frame: RawFrame }; look: Look; maxSide: number; format: ExportFormat; quality: number }
   | { type: 'release' };
 
@@ -32,5 +33,6 @@ export type FromWorker =
   | { type: 'thumb'; reqId: number; blob: Blob }
   | { type: 'stats'; reqId: number; stats: ImageStats }
   | { type: 'straighten'; reqId: number; angle: number; confidence: number }
+  | { type: 'pickSource'; reqId: number; width: number; height: number; data: Uint8Array }
   | { type: 'progress'; reqId: number; done: number; total: number }
   | { type: 'exported'; reqId: number; blob: Blob; width: number; height: number; ms: number };

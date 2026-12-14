@@ -38,6 +38,7 @@ export class Renderer {
       case 'thumb': this.settle(m.reqId, m.blob); break;
       case 'stats': this.settle(m.reqId, m.stats); break;
       case 'straighten': this.settle(m.reqId, { angle: m.angle, confidence: m.confidence }); break;
+      case 'pickSource': this.settle(m.reqId, { width: m.width, height: m.height, data: m.data }); break;
       case 'exported': this.settle(m.reqId, m); break;
       case 'error':
         if (m.reqId !== undefined && this.pending.has(m.reqId)) { this.pending.get(m.reqId)!.reject(new Error(m.message)); this.pending.delete(m.reqId); }
@@ -59,6 +60,8 @@ export class Renderer {
   stats(): Promise<ImageStats> { return this.request({ type: 'stats' }); }
   /** Suggested straighten angle (degrees) from the photo's dominant near-horizontal / near-vertical lines. */
   autoStraighten(): Promise<{ angle: number; confidence: number }> { return this.request({ type: 'straighten' }); }
+  /** The unedited photo (crop and rotation applied, as on screen), small, as sRGB pixels: for the white balance picker. */
+  pickSource(size: number, geo?: Look['geo']): Promise<{ width: number; height: number; data: Uint8Array }> { return this.request({ type: 'pickSource', size, geo }); }
 
   exportBlob(blob: Blob, look: Look, maxSide: number, format: ExportFormat, quality: number, onProgress?: (d: number, t: number) => void) {
     return this.request<{ blob: Blob; width: number; height: number; ms: number }>({ type: 'export', source: { kind: 'blob', blob }, look, maxSide, format, quality }, [], onProgress);

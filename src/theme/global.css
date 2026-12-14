@@ -180,3 +180,15 @@ button { cursor: pointer; }
 .toast { animation: ui-rise .22s var(--ease-out); }
 .pthumb .img img { animation: ui-fade .3s ease-out; }
 .slider-val { transition: color .18s, box-shadow .18s; }
+.wb-select { height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-md); background: none; color: var(--bone); font-size: 14px; }
+.wb-select:active { background: #2A2D33; }
+/* collapsible tools: the category row folds away, the mode row gains labels */
+.ed-cats { max-height: 80px; transition: max-height .3s var(--ease-out), opacity .2s, padding .3s; overflow: hidden; }
+.ed-cats[data-collapsed="true"] { max-height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; border-top-color: transparent; }
+.ed-mode .lbl { display: none; }
+.ed-modes.labelled .ed-mode { flex-direction: column; gap: 3px; width: 64px; height: 52px; }
+.ed-modes.labelled .ed-mode .lbl { display: block; font-size: 10px; color: var(--text-muted); white-space: nowrap; animation: ui-fade .25s ease-out; }
+.ed-modes.labelled .ed-mode[data-current="true"] { color: var(--volt); }
+.ed-modes.labelled .ed-mode[data-current="true"] .lbl { color: var(--volt); }
+.ed-modes.labelled .ed-mode svg { width: 20px; height: 20px; }
+.ed-panel { transition: height .28s var(--ease-out), opacity .22s, background .18s, transform .3s var(--ease-out); }

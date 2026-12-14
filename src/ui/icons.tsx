@@ -43,3 +43,4 @@ export const IconRotate = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><rec
 export const IconFlipH = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M12 3v18" strokeDasharray="2 2" /><path d="M9 7 3 17h6z" /><path d="m15 7 6 10h-6z" fill="currentColor" /></svg>;
 export const IconFlipV = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 12h18" strokeDasharray="2 2" /><path d="M7 9 17 3v6z" /><path d="m7 15 10 6v-6z" fill="currentColor" /></svg>;
 export const IconLevel = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 15 21 9" /><circle cx="12" cy="12" r="2.2" /><path d="M3 20h18" strokeDasharray="2 3" /></svg>;
+export const IconPipette = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="m14 4 6 6M17 3l4 4-2.5 2.5-4-4z" /><path d="M14.5 6.5 5 16v3h3l9.5-9.5" /></svg>;

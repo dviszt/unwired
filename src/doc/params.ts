@@ -19,6 +19,7 @@ const base = {
   gradeShadowHue: s(0, 360, 220), gradeShadowSat: s(0, 100), gradeMidHue: s(0, 360, 40), gradeMidSat: s(0, 100),
   gradeHighHue: s(0, 360, 45), gradeHighSat: s(0, 100), gradeBalance: bi,
   gradeShadowLum: bi, gradeMidLum: bi, gradeHighLum: bi,
+  gradeGlobalHue: s(0, 360, 30), gradeGlobalSat: s(0, 100), gradeGlobalLum: bi, gradeBlending: s(0, 100, 50),
   bw: s(0, 1)
 };
 type HslKey = `hsl_${HslBand}_${'h' | 's' | 'l'}`;

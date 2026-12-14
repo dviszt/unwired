@@ -151,15 +151,19 @@ void main() {
 
   // Colour grading: shadow / midtone / highlight tints, balance moves the split point
   float y = lum(e);
+  // balance moves both split points; blending widens (soft overlap) or narrows (hard split) the transitions.
+  // At the defaults (balance 0, blending 50) this is smoothstep(0, .55) for shadows and smoothstep(.45, 1) for highlights.
   float bal = P_gradeBalance / 100.0 * 0.3;
-  float sh = 1.0 - smoothstep(0.0, 0.55 + bal, y);
-  float hi = smoothstep(0.45 + bal, 1.0, y);
+  float hw = max(0.02, 0.275 * P_gradeBlending / 50.0);
+  float sh = 1.0 - smoothstep(0.275 + bal - hw, 0.275 + bal + hw, y);
+  float hi = smoothstep(0.725 + bal - hw, 0.725 + bal + hw, y);
   float mid = clamp(1.0 - sh - hi, 0.0, 1.0);
   vec3 tint = (hueColor(P_gradeShadowHue) - 0.5) * (P_gradeShadowSat / 100.0) * sh
             + (hueColor(P_gradeMidHue) - 0.5) * (P_gradeMidSat / 100.0) * mid
-            + (hueColor(P_gradeHighHue) - 0.5) * (P_gradeHighSat / 100.0) * hi;
+            + (hueColor(P_gradeHighHue) - 0.5) * (P_gradeHighSat / 100.0) * hi
+            + (hueColor(P_gradeGlobalHue) - 0.5) * (P_gradeGlobalSat / 100.0) * 0.6;
   e = clamp(e + tint * 0.3, 0.0, 1.0);
-  float dlum = (P_gradeShadowLum * sh + P_gradeMidLum * mid + P_gradeHighLum * hi) / 100.0 * 0.15;
+  float dlum = (P_gradeShadowLum * sh + P_gradeMidLum * mid + P_gradeHighLum * hi + P_gradeGlobalLum * 0.8) / 100.0 * 0.15;
   e = clamp(e + dlum, 0.0, 1.0);
 
   if (uLutAmt > 0.0) {

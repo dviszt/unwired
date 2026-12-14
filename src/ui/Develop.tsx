@@ -20,16 +20,18 @@ import { CurveEditor } from './CurveEditor';
 import { ColorWheel } from './ColorWheel';
 import { PresetsPanel, saveLookAsPreset, type LookState } from './PresetsPanel';
 import { CropView, type CanvasLayout } from './CropView';
+import { WbPicker } from './WbPicker';
+import { wbFromNeutral, samplePatch, autoWhiteBalance } from '../engine/whitebalance';
 import { IDENTITY_GEO, ASPECTS, sanitizeGeo, isIdentityGeo, fitCrop, cropForAspect, rotate90, flip, orientedSize, outputSize, type Geometry, type Aspect } from '../engine/geometry';
 import { CopySheet, pickSettings, itemChanged } from './CopySheet';
 import { EditorMenu, InfoSheet, HelpSheet, type ViewOptions } from './EditorMenu';
 import { IconBack, IconUndo, IconRedo, IconAuto, IconSun, IconThermo, IconEffects, IconDetail, IconOptics, IconPresets, IconCrop, IconAdjust, IconMask, IconRemove,
-  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconBalance, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset, IconCheck } from './icons';
+  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset, IconCheck, IconPipette } from './icons';
 
 type Mode = 'presets' | 'crop' | 'adjust';
 type Cat = 'light' | 'color' | 'effects' | 'detail' | 'optics';
 type Sub = 'curve' | 'mix' | 'grading' | null;
-type Region = 'Shadow' | 'Mid' | 'High' | 'balance';
+type Region = 'all' | 'Shadow' | 'Mid' | 'High' | 'Global';
 
 const CAT_KEYS: Record<Cat, ParamKey[]> = {
   light: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'],
@@ -60,7 +62,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [cat, setCat] = useState<Cat>('light');
   const [sub, setSub] = useState<Sub>(null);
   const [band, setBand] = useState<HslBand>('red');
-  const [region, setRegion] = useState<Region>('Shadow');
+  const [region, setRegion] = useState<Region>('all');
+  const [gradeSliders, setGradeSliders] = useState(false); // precise hue/sat sliders under the wheel
   const [hist, setHist] = useState<Hist | null>(null);
   const [holdOriginal, setHoldOriginal] = useState(false);
   const [view, setView] = useState<ViewOptions>(() => ({ histogram: false, clipping: false, ...lsGet<Partial<ViewOptions>>(LS.view), compare: false }));
@@ -105,6 +108,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const geoNow = useRef<Geometry>(geo); geoNow.current = geo; // latest geometry, for async results
   const [presetSession, setPresetSession] = useState(0);
   const presetEntry = useRef<LookState | null>(null); // look before the first preset of this round, for ✕
+  const [collapsed, setCollapsed] = useState(false);
+  const [pick, setPick] = useState<null | { img: { width: number; height: number; data: Uint8Array }; x: number; y: number; start: { temperature: number; tint: number }; clipped: boolean; rgb: [number, number, number] }>(null);
+  const [wbMenu, setWbMenu] = useState(false);
+  const autoWb = useRef<{ temperature: number; tint: number } | null>(null);
   const [cropTab, setCropTab] = useState<'aspect' | 'geometry'>('aspect');
   const [cropMore, setCropMore] = useState(false);
   const [cropLayout, setCropLayout] = useState<CanvasLayout | null>(null);
@@ -208,6 +215,42 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   };
   const aspectLabel = geo.aspect === 'free' || geo.aspect === 'orig' || geo.aspect === 'custom' ? t(`crop.aspect.${geo.aspect}` as MessageKey) : geo.aspect;
 
+  const toggleMode = (m: Mode) => {
+    if (mode === m) { setCollapsed((c) => !c); setSub(null); return; }
+    setCollapsed(false); setMode(m);
+  };
+  // ---- white balance ----
+  const wbLabel = params.temperature === 0 && params.tint === 0 ? t('wb.asShot')
+    : autoWb.current && autoWb.current.temperature === params.temperature && autoWb.current.tint === params.tint ? t('wb.auto') : t('wb.custom');
+  const setWbPreset = async (kind: 'asShot' | 'auto') => {
+    setWbMenu(false);
+    if (kind === 'asShot') { setLook({ temperature: 0, tint: 0 }, {}, 'wb.asShot'); return; }
+    if (!renderer.current) return;
+    try {
+      const w = autoWhiteBalance(await renderer.current.pickSource(400, look.geo));
+      autoWb.current = w; setLook(w, {}, 'wb.auto');
+    } catch (err) { logError('wb-auto', err); }
+  };
+  const pickAt = (p: NonNullable<typeof pick>, x: number, y: number) => {
+    const sm = samplePatch(p.img, x * (p.img.width - 1), y * (p.img.height - 1), 4);
+    const w = wbFromNeutral(sm.r, sm.g, sm.b);
+    setLook({ temperature: w.temperature, tint: w.tint }, {}, 'wb.pick', 'wb.pick');
+    setPick({ ...p, x, y, clipped: sm.clipped, rgb: [sm.r, sm.g, sm.b] });
+  };
+  const startPick = async () => {
+    if (!renderer.current) return;
+    try {
+      const img = await renderer.current.pickSource(640, look.geo);
+      const p = { img, x: 0.5, y: 0.5, start: { temperature: params.temperature, tint: params.tint }, clipped: false, rgb: [128, 128, 128] as [number, number, number] };
+      setActive(null); pickAt(p, 0.5, 0.5);
+    } catch (err) { logError('wb-pick', err); }
+  };
+  const endPick = (keep: boolean) => {
+    if (!pick) return;
+    if (!keep) setLook({ ...pick.start }, {}, 'wb.cancel');
+    endGesture(); setPick(null);
+  };
+
   const startExport = async (req: ExportRequest) => {
     if (!renderer.current || !sourceBlob.current) return;
     setExportResult(null);
@@ -308,9 +351,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const labelOf = (key: string): string => {
     const m = /^hsl_(\w+)_(h|s|l)$/.exec(key);
     if (m) return `${t(`develop.band.${m[1]}` as MessageKey)} · ${t(`develop.mixer.${m[2]}` as MessageKey)}`;
-    const g = /^grade(Shadow|Mid|High)(Hue|Sat|Lum)$/.exec(key);
+    const g = /^grade(Shadow|Mid|High|Global)(Hue|Sat|Lum)$/.exec(key);
     if (g) return `${t(`develop.grade.${g[1].toLowerCase()}` as MessageKey)} · ${t(`develop.grade.${g[2].toLowerCase()}` as MessageKey)}`;
-    if (key === 'wheel') return t(`develop.grade.${region === 'balance' ? 'shadow' : region.toLowerCase()}` as MessageKey);
     return t(`develop.param.${key}` as MessageKey);
   };
 
@@ -389,38 +431,61 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       {slider(`hsl_${band}_l` as ParamKey, { label: t('develop.mixer.l'), trackCss: `linear-gradient(90deg, ${hsl(hh, 60, 12)}, ${hsl(hh, 70, 82)})` })}
     </>;
   } else if (sub === 'grading') {
-    panelH = 420;
-    const R = region === 'balance' ? null : region;
-    const tone: Record<Exclude<Region, 'balance'>, string> = { Shadow: '#1A1B1E', Mid: '#6A6D73', High: '#E8E8E8' };
+    panelH = 430;
+    type One = Exclude<Region, 'all'>;
+    const tone: Record<One, React.CSSProperties> = {
+      Shadow: { background: '#1A1B1E' }, Mid: { background: '#6A6D73' }, High: { background: '#E8E8E8' },
+      Global: { background: 'linear-gradient(90deg, #1A1B1E 50%, #E8E8E8 50%)' }
+    };
+    const key = (r: One, k: 'Hue' | 'Sat' | 'Lum') => `grade${r}${k}` as ParamKey;
+    const wheel = (r: One, size: number) => (
+      <ColorWheel key={r} size={size} hue={params[key(r, 'Hue')]} sat={params[key(r, 'Sat')]} label={labelOf(key(r, 'Hue'))}
+        onChange={(h, sv) => setLook({ [key(r, 'Hue')]: h, [key(r, 'Sat')]: sv } as Partial<BasicParams>, {}, `grade.${r}`, `grade.${r}`)} onEnd={endGesture} />
+    );
+    const regionBtn = (r: One) => (
+      <button key={r} className="ring" aria-label={t(`develop.grade.${r.toLowerCase()}` as MessageKey)} aria-pressed={region === r} onClick={() => setRegion(r)}
+        style={{ ...tone[r], boxShadow: region === r ? '0 0 0 3px #fff' : 'inset 0 0 0 2px #8A8D93' }} />
+    );
     body = <>
       {subHead('develop.sub.grading')}
-      <div role="group" aria-label={t('develop.sub.grading')} style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 26, padding: '2px 0 6px', ...fadeOut }}>
-        {(['Shadow', 'Mid', 'High'] as const).map((r) => (
-          <button key={r} className="ring" aria-label={t(`develop.grade.${r.toLowerCase()}` as MessageKey)} aria-pressed={region === r} onClick={() => setRegion(r)}
-            style={{ background: tone[r], boxShadow: region === r ? '0 0 0 3px #fff' : 'inset 0 0 0 2px #8A8D93' }} />
-        ))}
+      <div role="group" aria-label={t('develop.sub.grading')} style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 22, padding: '2px 0 8px', ...fadeOut }}>
+        <button className="ring" aria-label={t('develop.grade.all')} aria-pressed={region === 'all'} onClick={() => setRegion('all')}
+          style={{ color: '#C9CCD1', boxShadow: region === 'all' ? '0 0 0 3px #fff' : undefined }}><IconGrading width={30} height={30} /></button>
         <span style={{ width: 1, height: 26, background: '#3A3E46' }} />
-        <button className="ring" aria-label={t('develop.param.gradeBalance')} aria-pressed={region === 'balance'} onClick={() => setRegion('balance')}
-          style={{ color: '#C9CCD1', boxShadow: region === 'balance' ? '0 0 0 3px #fff' : undefined }}><IconBalance width={32} height={32} /></button>
+        {regionBtn('Shadow')}{regionBtn('Mid')}{regionBtn('High')}
+        <span style={{ width: 1, height: 26, background: '#3A3E46' }} />
+        {regionBtn('Global')}
       </div>
-      {R ? <>
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0', ...fadeOut }}>
-          <ColorWheel size={188} hue={params[`grade${R}Hue` as ParamKey]} sat={params[`grade${R}Sat` as ParamKey]} label={labelOf(`grade${R}Hue`)}
-            onChange={(h, s) => setLook({ [`grade${R}Hue`]: h, [`grade${R}Sat`]: s } as Partial<BasicParams>, {}, `grade.${R}`, `grade.${R}`)} onEnd={endGesture} />
+      {region === 'all' ? (
+        <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'flex-start', padding: '2px 0 8px', ...fadeOut }}>
+          {(['Shadow', 'Mid', 'High'] as const).map((r) => (
+            <div key={r} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+              {wheel(r, 96)}
+              <span style={{ fontSize: 12 }} className="muted">{t(`develop.grade.${r.toLowerCase()}` as MessageKey)}</span>
+            </div>
+          ))}
         </div>
-        <div style={{ display: 'flex', gap: 16, fontSize: 15, alignItems: 'baseline', ...fadeOut }}>
-          <span style={{ flex: 1 }}>{t(`develop.grade.${R.toLowerCase()}` as MessageKey)}</span>
-          <span className="muted">{t('develop.grade.hue')}</span><span>{Math.round(params[`grade${R}Hue` as ParamKey])}</span>
-          <span className="muted">{t('develop.grade.sat')}</span><span style={{ color: params[`grade${R}Sat` as ParamKey] > 0 ? 'var(--volt)' : undefined }}>{Math.round(params[`grade${R}Sat` as ParamKey])}</span>
+      ) : <>
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0', ...fadeOut }}>{wheel(region, 168)}</div>
+        <div style={{ display: 'flex', gap: 14, fontSize: 15, alignItems: 'center', minHeight: 36, ...fadeOut }}>
+          <span style={{ flex: 1 }}>{t(`develop.grade.${region.toLowerCase()}` as MessageKey)}</span>
+          <span className="muted">{t('develop.grade.hue')}</span><span>{Math.round(params[key(region, 'Hue')])}</span>
+          <span className="muted">{t('develop.grade.sat')}</span><span style={{ color: params[key(region, 'Sat')] > 0 ? 'var(--volt)' : undefined }}>{Math.round(params[key(region, 'Sat')])}</span>
+          <button className="icon-btn" aria-label={t('develop.grade.sliders')} aria-expanded={gradeSliders} onClick={() => setGradeSliders((v) => !v)}
+            style={{ width: 36, height: 36, transform: gradeSliders ? 'rotate(-90deg)' : 'none', transition: 'transform .2s' }}>‹</button>
         </div>
-        {slider(`grade${R}Lum` as ParamKey, { label: t('develop.grade.lum') })}
-      </> : <>
-        <p className="muted" style={{ margin: '4px 0 8px', fontSize: 14, lineHeight: 1.4, ...fadeOut }}>{t('develop.grade.balanceHint')}</p>
-        {slider('gradeBalance')}
+        {gradeSliders && <>
+          {slider(key(region, 'Hue'), { label: t('develop.grade.hue'), trackCss: 'linear-gradient(90deg, #FF3B3B, #FFD23D 17%, #3BFF5A 33%, #3BFFF5 50%, #3B5AFF 67%, #E03BFF 83%, #FF3B3B)' })}
+          {slider(key(region, 'Sat'), { label: t('develop.grade.sat'), trackCss: `linear-gradient(90deg, #8A8D93, ${hsl(params[key(region, 'Hue')])})` })}
+        </>}
+        {slider(key(region, 'Lum'), { label: t('develop.grade.lum') })}
       </>}
+      <div style={{ height: 1, background: '#2A2D33', margin: '4px 0', ...fadeOut }} />
+      {slider('gradeBlending')}
+      {slider('gradeBalance')}
     </>;
   } else {
-    panelH = cat === 'light' || cat === 'color' ? 240 : 212;
+    panelH = cat === 'color' ? 278 : cat === 'light' ? 240 : 212;
     const tools = cat === 'light' ? (
       <div className="ed-tools" style={{ justifyContent: 'flex-end', ...fadeOut }}>
         <button className="ed-tool" onClick={() => openSub('curve')} aria-pressed={!isIdentityCurve(data.curve)}><IconCurve />{t('develop.sub.curve')}</button>
@@ -433,11 +498,23 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         <button className="ed-tool" onClick={() => openSub('mix')} aria-pressed={isChanged(params, PARAM_KEYS.filter((k) => k.startsWith('hsl_')))}><IconMix width={18} height={18} />{t('develop.sub.mixerShort')}</button>
       </div>
     ) : null;
-    body = <>{tools}{CAT_KEYS[cat].map((k) => slider(k))}</>;
+    const wbRow = cat === 'color' ? (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 40, ...fadeOut }}>
+        <span style={{ fontSize: 14, flex: 1 }}>{t('wb.title')}</span>
+        <button className="wb-select" aria-haspopup="menu" aria-expanded={wbMenu} onClick={() => setWbMenu((v) => !v)}>{wbLabel} <span aria-hidden="true">▾</span></button>
+        <button className="icon-btn" aria-label={t('wb.picker')} onClick={() => void startPick()} disabled={!!loading || readOnly}><IconPipette /></button>
+      </div>
+    ) : null;
+    body = <>{tools}{wbRow}{CAT_KEYS[cat].map((k) => slider(k))}</>;
   }
 
   const hideAll = !chrome;
   const inSub = mode === 'adjust' && sub !== null;
+  const panelAway = (collapsed && mode !== 'crop') || !!pick;
+  const pickerOverlay = ({ zoom }: { zoom: number; pinching: boolean }) => pick && (
+    <WbPicker x={pick.x} y={pick.y} zoom={zoom} rgb={pick.rgb} clipped={pick.clipped} labels={{ accept: t('wb.accept'), warn: t('wb.tooBright'), hint: t('wb.hint') }}
+      onMove={(x, y) => pickAt(pick, x, y)} onAccept={() => endPick(true)} />
+  );
   const cropView = mode === 'crop' && !loading ? (
     <CropView geo={geo} W={srcW} H={srcH} top={64} bottom={panelH} grid={active === 'angle' || active === 'dial' ? 'fine' : 'thirds'} locked={geo.aspect !== 'free'}
       labels={{ frame: t('develop.mode.crop'), dial: t('crop.straighten'), auto: t('crop.auto'), lock: t('crop.lock'), unlock: t('crop.unlock'), rotate: t('crop.rotate'), more: t('menu.title'), level: t('crop.level') }}
@@ -457,7 +534,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   return (
     <div className="app" style={{ display: 'block', padding: 0, background: '#000' }}>
       <div style={{ position: 'absolute', left: 0, right: 0, top: hideAll ? 0 : top, bottom: hideAll ? 0 : barsSpace, zIndex: 1 }}>
-        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'}>
+        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll || panelAway ? 0 : panelH} layout={mode === 'crop' ? cropLayout : null} contentKey={mode === 'crop' ? 'frame' : 'out'} overlay={pick ? pickerOverlay : undefined}>
           {cropView}
           <div style={{ position: 'absolute', left: 0, right: 0, top: 64, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
             {(holdOriginal || view.compare) && !active && <span className="chip" style={{ background: 'rgba(16,17,20,.86)', color: 'var(--bone)' }}>{t('develop.holdForOriginal')}</span>}
@@ -489,14 +566,16 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         </>}
       </header>
 
-      <div ref={panelRef} className={'ed-panel' + (active ? ' focus' : '')} style={{ bottom: barsSpace, height: panelH, zIndex: 2, opacity: hideAll ? 0 : 1, pointerEvents: hideAll ? 'none' : undefined }}>
+      <div ref={panelRef} className={'ed-panel' + (active ? ' focus' : '')} aria-hidden={panelAway || undefined}
+        style={{ bottom: barsSpace, height: panelH, zIndex: 2, opacity: hideAll || panelAway ? 0 : 1, pointerEvents: hideAll || panelAway ? 'none' : undefined,
+          transform: panelAway ? 'translateY(40%)' : 'none' }}>
         <div key={panelKey} className="ed-panel-body">{body}</div>
       </div>
 
       {showBars && (
         <div ref={barsRef} className="ed-bars" style={{ ...fade, ...dim }}>
-          {mode === 'adjust' && (
-            <div className="ed-cats" role="tablist" aria-label={t('develop.mode.adjust')}>
+          {mode === 'adjust' && !pick && (
+            <div className="ed-cats" role="tablist" aria-label={t('develop.mode.adjust')} data-collapsed={collapsed}>
               <button className="ed-cat" onClick={() => void auto()} disabled={!!loading || readOnly}><IconAuto />{t('develop.auto.short')}</button>
               <span className="ed-sep" aria-hidden="true" />
               {CATS.map(({ id, icon: Icon }) => (
@@ -506,24 +585,39 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
               ))}
             </div>
           )}
-          {mode === 'crop' || (mode === 'presets' && presetEntry.current) ? (
+          {pick ? (
+            <div className="ed-modes" style={{ alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px 8px' }}>
+              <button className="icon-btn" aria-label={t('wb.cancel')} onClick={() => endPick(false)} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
+              <span style={{ fontSize: 16, fontWeight: 500 }}>{t('wb.title')}</span>
+              <button className="icon-btn" aria-label={t('wb.accept')} onClick={() => endPick(true)} style={{ color: 'var(--volt)' }}><IconCheck /></button>
+            </div>
+          ) : mode === 'crop' || (mode === 'presets' && presetEntry.current) ? (
             <div className="ed-modes" style={{ alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px 8px' }}>
               <button className="icon-btn" aria-label={t(mode === 'crop' ? 'crop.cancel' : 'presets.cancel')} onClick={() => (mode === 'crop' ? leaveCrop(false) : endPresets(false))} style={{ fontSize: 28, lineHeight: 1 }}>×</button>
               <span style={{ fontSize: 16, fontWeight: 500 }}>{t(mode === 'crop' ? 'develop.mode.crop' : 'develop.mode.presets')}</span>
               <button className="icon-btn" aria-label={t(mode === 'crop' ? 'crop.accept' : 'presets.accept')} onClick={() => (mode === 'crop' ? leaveCrop(true) : endPresets(true))} style={{ color: 'var(--volt)' }}><IconCheck /></button>
             </div>
           ) : (
-          <nav className="ed-modes" aria-label={t('workspace.develop')}>
-            <button className="ed-mode" aria-label={t('develop.mode.presets')} aria-pressed={mode === 'presets'} onClick={() => setMode('presets')}><IconPresets /></button>
-            <button className="ed-mode" aria-label={t('develop.mode.crop')} aria-pressed={false} onClick={() => { cropEntry.current = geo; setCropTab('aspect'); setMode('crop'); setSub(null); }}><IconCrop /></button>
-            <button className="ed-mode" aria-label={t('develop.mode.adjust')} aria-pressed={mode === 'adjust'} onClick={() => setMode('adjust')}><IconAdjust /></button>
-            <button className="ed-mode soon" aria-label={t('develop.mode.mask')} onClick={() => soon('develop.mode.mask')}><IconMask /></button>
-            <button className="ed-mode soon" aria-label={t('develop.mode.remove')} onClick={() => soon('develop.mode.remove')}><IconRemove /></button>
+          <nav className={'ed-modes' + (collapsed ? ' labelled' : '')} aria-label={t('workspace.develop')}>
+            {/* tapping the open tool again folds its panel away, leaving just this row; tapping again brings it back */}
+            <button className="ed-mode" aria-label={t('develop.mode.presets')} aria-pressed={mode === 'presets' && !collapsed} data-current={mode === 'presets'} onClick={() => toggleMode('presets')}><IconPresets /><span className="lbl">{t('develop.mode.presets')}</span></button>
+            <button className="ed-mode" aria-label={t('develop.mode.crop')} aria-pressed={false} onClick={() => { setCollapsed(false); cropEntry.current = geo; setCropTab('aspect'); setMode('crop'); setSub(null); }}><IconCrop /><span className="lbl">{t('develop.mode.cropShort')}</span></button>
+            <button className="ed-mode" aria-label={t('develop.mode.adjust')} aria-pressed={mode === 'adjust' && !collapsed} data-current={mode === 'adjust'} onClick={() => toggleMode('adjust')}><IconAdjust /><span className="lbl">{t('develop.mode.adjust')}</span></button>
+            <button className="ed-mode soon" aria-label={t('develop.mode.mask')} onClick={() => soon('develop.mode.mask')}><IconMask /><span className="lbl">{t('develop.mode.maskShort')}</span></button>
+            <button className="ed-mode soon" aria-label={t('develop.mode.remove')} onClick={() => soon('develop.mode.remove')}><IconRemove /><span className="lbl">{t('develop.mode.remove')}</span></button>
           </nav>
           )}
         </div>
       )}
 
+      {wbMenu && <>
+        <div onClick={() => setWbMenu(false)} style={{ position: 'absolute', inset: 0, zIndex: 5 }} />
+        <div className="menu" role="menu" style={{ bottom: `calc(${barsH}px + ${panelH}px - 96px)`, right: 56, width: 220 }}>
+          <button role="menuitemradio" aria-checked={wbLabel === t('wb.asShot')} className="menu-item" onClick={() => void setWbPreset('asShot')}>{t('wb.asShot')}{wbLabel === t('wb.asShot') && <IconCheck className="check" />}</button>
+          <button role="menuitemradio" aria-checked={wbLabel === t('wb.auto')} className="menu-item" onClick={() => void setWbPreset('auto')}>{t('wb.auto')}{wbLabel === t('wb.auto') && <IconCheck className="check" />}</button>
+          <button role="menuitemradio" aria-checked={wbLabel === t('wb.custom')} className="menu-item" disabled>{t('wb.custom')}{wbLabel === t('wb.custom') && <IconCheck className="check" />}</button>
+        </div>
+      </>}
       {cropMore && mode === 'crop' && <>
         <div onClick={() => setCropMore(false)} style={{ position: 'absolute', inset: 0, zIndex: 5 }} />
         <div className="menu" role="menu" style={{ bottom: `calc(${barsH}px + ${panelH}px + 60px)`, right: 12 }}>
