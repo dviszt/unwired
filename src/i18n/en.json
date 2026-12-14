@@ -338,5 +338,13 @@
   "mask.opInt": "intersected",
   "mask.cancel": "Discard masking",
   "mask.accept": "Done masking",
-  "develop.mode.maskTitle": "Masking"
+  "develop.mode.maskTitle": "Masking",
+  "mask.kind.ai": "AI selection",
+  "ai.download": "Downloading AI model · {mb} MB",
+  "ai.running": "Detecting {what}…",
+  "ai.failed": "AI selection failed: {msg}",
+  "ai.empty": "{what}: nothing like that found in this photo.",
+  "ai.offline": "The first use needs an internet connection to download the model.",
+  "ai.note": "The photo is processed on your phone; nothing is uploaded.",
+  "ai.cancel": "Cancel"
 }

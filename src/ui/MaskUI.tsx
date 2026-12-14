@@ -3,9 +3,9 @@
 // feather, flow, paint / erase) with small vertical sliders, and the local sliders open only when a category is tapped.
 import { useRef } from 'react';
 import { useT, type MessageKey } from '../i18n';
-import { LOCAL_SPEC, MAX_MASKS, MAX_COMPONENTS, type Mask, type Component, type Shape, type Op, type LocalKey } from '../doc/masks';
+import { LOCAL_SPEC, MAX_MASKS, MAX_COMPONENTS, type Mask, type Component, type Shape, type Op, type LocalKey, type AiModel } from '../doc/masks';
 import { Slider, type Track } from './Slider';
-import { IconBrush, IconLinear, IconRadial, IconLuma, IconColorRange, IconSubject, IconSky, IconPlus, IconMinus, IconIntersect, IconPipette, IconInvert, IconTrash, IconSettings, IconCheck } from './icons';
+import { IconBrush, IconLinear, IconRadial, IconLuma, IconColorRange, IconSubject, IconSky, IconBackground, IconPlus, IconMinus, IconIntersect, IconPipette, IconInvert, IconTrash, IconSettings, IconCheck } from './icons';
 
 export interface BrushTool { size: number; feather: number; flow: number; erase: boolean; }
 export type MaskCat = 'light' | 'color' | 'effects' | 'detail';
@@ -16,7 +16,10 @@ export const MASK_CATS: Record<MaskCat, LocalKey[]> = {
   detail: ['sharpen', 'noise']
 };
 const TRACK: Partial<Record<LocalKey, Track>> = { temperature: 'temp', tint: 'tint', vibrance: 'sat', saturation: 'sat' };
-export const KIND_ICON: Record<Shape['kind'], (p: any) => JSX.Element> = { brush: IconBrush, linear: IconLinear, radial: IconRadial, luma: IconLuma, color: IconColorRange };
+export const KIND_ICON: Record<Shape['kind'], (p: any) => JSX.Element> = { brush: IconBrush, linear: IconLinear, radial: IconRadial, luma: IconLuma, color: IconColorRange, ai: IconSubject };
+const AI_ICON: Record<AiModel, (p: any) => JSX.Element> = { subject: IconSubject, sky: IconSky, background: IconBackground };
+export const shapeIcon = (s: Shape) => (s.kind === 'ai' ? AI_ICON[s.model] : KIND_ICON[s.kind]);
+export const shapeLabel = (s: Shape): MessageKey => (s.kind === 'ai' ? `mask.kind.${s.model}` : `mask.kind.${s.kind}`) as MessageKey;
 export const maskName = (t: ReturnType<typeof useT>, m: Mask, i: number) => m.name || t('mask.name', { n: i + 1 });
 
 // ---- right rail: masks ----
@@ -27,7 +30,7 @@ export function MaskRail({ masks, selected, onSelect, onAdd, onOptions, bottom }
       {masks.length < MAX_MASKS && <button className="rail-add" aria-label={t('mask.new')} onClick={onAdd}><IconPlus /></button>}
       <div className="rail-list">
         {masks.map((m, i) => {
-          const I = KIND_ICON[m.components[0].shape.kind];
+          const I = shapeIcon(m.components[0].shape);
           return (
             <button key={m.id} className="rail-mask" aria-label={maskName(t, m, i)} aria-pressed={m.id === selected} style={{ opacity: m.hidden ? 0.45 : 1 }}
               onClick={() => (m.id === selected ? onOptions() : onSelect(m.id))}>
@@ -111,11 +114,11 @@ export function ToolRail(p: ToolRailProps) {
 }
 
 // ---- bottom sheet: choose a mask type ----
-export function NewMaskSheet({ op, onCreate, onClose, soon }: { op: Op | 'new'; onCreate: (k: Shape['kind']) => void; onClose: () => void; soon: (w: MessageKey) => void }) {
+export function NewMaskSheet({ op, onCreate, onAi, onClose }: { op: Op | 'new'; onCreate: (k: Exclude<Shape['kind'], 'ai'>) => void; onAi: (m: AiModel) => void; onClose: () => void }) {
   const t = useT();
-  const row = (kind: Shape['kind'] | 'subject' | 'sky' | 'background', Icon: (x: any) => JSX.Element, label: MessageKey, ai = false) => (
-    <button key={kind} className={'list-row' + (ai ? ' soon' : '')} onClick={() => (ai ? soon(label) : onCreate(kind as Shape['kind']))}>
-      <Icon width={20} height={20} /><span style={{ flex: 1 }}>{t(label)}</span>{ai && <small className="ai-tag">AI · {t('mask.soonShort')}</small>}
+  const row = (kind: Exclude<Shape['kind'], 'ai'> | AiModel, Icon: (x: any) => JSX.Element, label: MessageKey, ai = false) => (
+    <button key={kind} className="list-row" onClick={() => (ai ? onAi(kind as AiModel) : onCreate(kind as Exclude<Shape['kind'], 'ai'>))}>
+      <Icon width={20} height={20} /><span style={{ flex: 1 }}>{t(label)}</span>{ai && <small className="ai-tag">AI</small>}
     </button>
   );
   return (
@@ -126,7 +129,7 @@ export function NewMaskSheet({ op, onCreate, onClose, soon }: { op: Op | 'new'; 
       </div>
       <div className="bsheet-body">
         {row('subject', IconSubject, 'mask.kind.subject', true)}{row('sky', IconSky, 'mask.kind.sky', true)}
-        {row('background', IconSubject, 'mask.kind.background', true)}
+        {row('background', IconBackground, 'mask.kind.background', true)}
         <div className="menu-sep" />
         {row('brush', IconBrush, 'mask.kind.brush')}{row('linear', IconLinear, 'mask.kind.linear')}{row('radial', IconRadial, 'mask.kind.radial')}
         <div className="menu-sep" />
@@ -159,9 +162,9 @@ export function MaskOptionsSheet(p: OptionsProps) {
         <button className="ed-done" onClick={p.onClose}>{t('common.done').toUpperCase()}</button>
       </div>
       <div className="bsheet-body">
-        {m.components.map((c) => { const I = KIND_ICON[c.shape.kind]; return (
+        {m.components.map((c) => { const I = shapeIcon(c.shape); return (
           <div key={c.id} className="list-row" aria-current={c.id === comp.id} onClick={() => p.onSelectComp(c.id)} role="button" tabIndex={0}>
-            <I width={20} height={20} /><span style={{ flex: 1 }}>{t(`mask.kind.${c.shape.kind}` as MessageKey)}</span>
+            <I width={20} height={20} /><span style={{ flex: 1 }}>{t(shapeLabel(c.shape))}</span>
             <span className="muted" style={{ fontSize: 13 }}>{opLabel(c.op)}</span>
             {m.components.length > 1 && <button className="icon-btn" aria-label={t('mask.deleteComp')} onClick={(e) => { e.stopPropagation(); p.onDeleteComp(c.id); }}><IconTrash width={18} height={18} /></button>}
           </div>

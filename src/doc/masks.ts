@@ -11,25 +11,32 @@ export const LOCAL_SPEC: Record<LocalKey, { min: number; max: number; step: numb
   LOCAL_KEYS.map((k) => [k, k === 'exposure' ? { min: -4, max: 4, step: 0.01, digits: 2 } : k === 'sharpen' || k === 'noise' ? { min: -100, max: 100, step: 1, digits: 0 } : { min: -100, max: 100, step: 1, digits: 0 }])
 ) as Record<LocalKey, { min: number; max: number; step: number; digits: number }>;
 
+export type AiModel = 'subject' | 'sky' | 'background';
+export const AI_MODELS: AiModel[] = ['subject', 'sky', 'background'];
+/** AI selections are stored as a small grey image (≤ 1024 px) inside the edit; only well-formed base64 WebP/PNG is accepted. */
+export const validAiImage = (v: unknown): v is string =>
+  typeof v === 'string' && v.length < 3_000_000 && /^data:image\/(webp|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
+
 export type Op = 'add' | 'subtract' | 'intersect';
 export type Shape =
   | { kind: 'linear'; x0: number; y0: number; x1: number; y1: number }                                   // full effect at 0, none at 1
   | { kind: 'radial'; cx: number; cy: number; rx: number; ry: number; angle: number; feather: number }    // feather 0…1
   | { kind: 'brush'; dabs: number[] }                                                                    // [x, y, radius, hardness 0…1, flow 0…1, erase 0/1] × n
   | { kind: 'luma'; lo: number; hi: number; feather: number }                                            // 0…1 perceptual luminance
-  | { kind: 'color'; hue: number; range: number; minSat: number };                                       // degrees, degrees, 0…1
+  | { kind: 'color'; hue: number; range: number; minSat: number }                                        // degrees, degrees, 0…1
+  | { kind: 'ai'; model: AiModel; image: string };                                                      // on-device selection, grey WebP/PNG data URL
 export interface Component { id: string; op: Op; shape: Shape; }
 export interface Mask { id: string; name: string; components: Component[]; invert: boolean; amount: number; hidden: boolean; params: LocalParams; }
 
 export const MAX_MASKS = 8, MAX_COMPONENTS = 4, DAB = 6;
 export const TEX_W = 1 + 4 + MAX_COMPONENTS * 3; // texels per mask row in the data texture
-const KIND: Record<Shape['kind'], number> = { linear: 1, radial: 2, brush: 3, luma: 4, color: 5 };
+const KIND: Record<Shape['kind'], number> = { linear: 1, radial: 2, brush: 3, luma: 4, color: 5, ai: 3 }; // AI selections are sampled like brush layers
 const OP: Record<Op, number> = { add: 0, subtract: 1, intersect: 2 };
 
 let n = 0;
 export const mid = (p: string) => `${p}${Date.now().toString(36)}${(n++).toString(36)}`;
 
-export function newShape(kind: Shape['kind'], W: number, H: number): Shape {
+export function newShape(kind: Exclude<Shape['kind'], 'ai'>, W: number, H: number): Shape {
   const L = Math.max(W, H), w = W / L, h = H / L;
   switch (kind) {
     case 'linear': return { kind, x0: w / 2, y0: h * 0.2, x1: w / 2, y1: h * 0.55 };
@@ -39,8 +46,9 @@ export function newShape(kind: Shape['kind'], W: number, H: number): Shape {
     case 'color': return { kind, hue: 210, range: 30, minSat: 0.15 };
   }
 }
-export function newMask(kind: Shape["kind"], W: number, H: number): Mask {
-  return { id: mid('m'), name: '', components: [{ id: mid('c'), op: 'add', shape: newShape(kind, W, H) }], invert: false, amount: 1, hidden: false, params: {} };
+export function newMask(kind: Exclude<Shape['kind'], 'ai'> | Shape, W: number, H: number): Mask {
+  const shape = typeof kind === 'string' ? newShape(kind, W, H) : kind;
+  return { id: mid('m'), name: '', components: [{ id: mid('c'), op: 'add', shape }], invert: false, amount: 1, hidden: false, params: {} };
 }
 
 /** Packs the visible masks into a TEX_W × MAX_MASKS RGBA32F texture (see the shader for the layout). */
@@ -59,7 +67,7 @@ export function packMasks(masks: Mask[] | undefined, brushLayer: (maskIndex: num
       switch (s.kind) {
         case 'linear': data.set([s.x0, s.y0, s.x1, s.y1], b + 4); break;
         case 'radial': data.set([s.cx, s.cy, s.rx, s.ry], b + 4); data.set([s.angle, s.feather, 0, 0], b + 8); break;
-        case 'brush': data[b + 2] = brushLayer(mi, ci); break;
+        case 'brush': case 'ai': data[b + 2] = brushLayer(mi, ci); break;
         case 'luma': data.set([s.lo, s.hi, s.feather, 0], b + 4); break;
         case 'color': data.set([s.hue, s.range, s.minSat, 0], b + 4); break;
       }
@@ -86,6 +94,7 @@ export function sanitizeMasks(v: unknown): Mask[] {
       else if (s.kind === 'brush') ok = Array.isArray(s.dabs) && s.dabs.length % DAB === 0 && s.dabs.length <= 6 * 20000 && s.dabs.every((x: unknown) => num(x, -2, 3));
       else if (s.kind === 'luma') ok = num(s.lo, 0, 1) && num(s.hi, 0, 1) && num(s.feather, 0, 1);
       else if (s.kind === 'color') ok = num(s.hue, 0, 360) && num(s.range, 1, 180) && num(s.minSat, 0, 1);
+      else if (s.kind === 'ai') ok = AI_MODELS.includes(s.model) && validAiImage(s.image);
       if (ok) comps.push({ id: typeof c.id === 'string' ? c.id.slice(0, 40) : mid('c'), op, shape: s.kind === 'brush' ? { kind: 'brush', dabs: [...s.dabs] } : { ...s } });
     }
     if (!comps.length) continue;

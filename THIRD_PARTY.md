@@ -12,5 +12,12 @@
 | JetBrains Mono (via @fontsource/jetbrains-mono) | 5.1.0 | SIL OFL 1.1 | https://www.jetbrains.com/lp/mono |
 | libraw-wasm | 1.6.0 | ISC | https://github.com/ybouane/LibRaw-Wasm |
 | LibRaw (inside libraw-wasm) | 0.21 | LGPL 2.1 or CDDL 1.0 (used under LGPL) | https://www.libraw.org |
+| ONNX Runtime Web | 1.22.0 | MIT | https://github.com/microsoft/onnxruntime |
+| U²-Net-p model (subject / background selection) | 2020 weights, ONNX export | Apache 2.0 | https://github.com/xuebinqin/U-2-Net (ONNX: https://huggingface.co/BritishWerewolf/U-2-Netp) |
+| DeepLabV3 MobileNetV2, ADE20K (sky selection) | TF model zoo 2018-12-03, converted to ONNX | Apache 2.0 | https://github.com/tensorflow/models/tree/master/research/deeplab |
+
+The AI models run entirely on the device (WebAssembly, single thread). They are served from the app's own origin,
+downloaded only when an AI selection is first used, checked against a SHA-256 hash, and cached for offline use.
+No photo data leaves the device.
 
 Development only: TypeScript (Apache 2.0), Vitest (MIT), Playwright (Apache 2.0).

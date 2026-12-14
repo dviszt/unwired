@@ -14,6 +14,7 @@ export default defineConfig({
       filename: 'sw.ts',
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,json,wasm}'],
+        globIgnores: ['ort/**', 'models/**'], // AI runtime and models: fetched on first use, cached by the service worker
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024
       },
       includeAssets: ['icons/*.svg', 'icons/*.png', 'fonts/*.woff2'],

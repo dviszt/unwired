@@ -23,7 +23,9 @@ import { CropView, type CanvasLayout } from './CropView';
 import { WbPicker } from './WbPicker';
 import { MaskRail, ToolRail, NewMaskSheet, MaskOptionsSheet, MaskSliders, type BrushTool, type MaskCat, type ToolKey } from './MaskUI';
 import { MaskOverlay } from './MaskOverlay';
-import { newMask, newShape, mid as maskUid, sanitizeMasks, type Mask, type Op, type Shape } from '../doc/masks';
+import { newMask, newShape, mid as maskUid, sanitizeMasks, type Mask, type Op, type Shape, type AiModel } from '../doc/masks';
+import { aiSelect } from '../engine/aiClient';
+import { MODELS, netOf } from '../engine/ai';
 import { apply as applyAff, invert as invertAff, outputToSource } from '../engine/geometry';
 import { wbFromNeutral, samplePatch, autoWhiteBalance } from '../engine/whitebalance';
 import { IDENTITY_GEO, ASPECTS, sanitizeGeo, isIdentityGeo, fitCrop, cropForAspect, rotate90, flip, orientedSize, outputSize, type Geometry, type Aspect } from '../engine/geometry';
@@ -118,6 +120,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const [maskId, setMaskId] = useState<string | null>(null);
   const [compId, setCompId] = useState<string | null>(null);
   const [maskAdding, setMaskAdding] = useState<Op | 'new' | null>(null);
+  const [aiBusy, setAiBusy] = useState<{ what: MessageKey; phase: 'download' | 'run'; pct: number } | null>(null);
   const [maskCat, setMaskCat] = useState<MaskCat | null>(null);   // local sliders open only for a tapped category
   const [maskSheet, setMaskSheet] = useState(false);              // the selected mask's options
   const [toolOpen, setToolOpen] = useState<ToolKey | null>(null);
@@ -248,17 +251,58 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const setMasks = (next: Mask[], label: string, gk?: string) => setLook({}, { masks: next.length ? next : undefined }, label, gk);
   const curMask = masks.find((m) => m.id === maskId) ?? null;
   const curComp = curMask?.components.find((c) => c.id === compId) ?? curMask?.components[0] ?? null;
-  const createMask = (kind: Shape['kind']) => {
-    if (maskAdding && maskAdding !== 'new' && curMask) {
-      const c = { id: maskUid('c'), op: maskAdding, shape: newShape(kind, srcW, srcH) };
+  const createMask = (kind: Exclude<Shape['kind'], 'ai'> | Shape, adding = maskAdding) => {
+    const shape = typeof kind === 'string' ? newShape(kind, srcW, srcH) : kind;
+    if (adding && adding !== 'new' && curMask) {
+      const c = { id: maskUid('c'), op: adding, shape };
       setMasks(masks.map((m) => (m.id === curMask.id ? { ...m, components: [...m.components, c] } : m)), 'mask.addPart');
       setCompId(c.id);
     } else {
-      const m = newMask(kind, srcW, srcH);
+      const m = newMask(shape, srcW, srcH);
       setMasks([...masks, m], 'mask.new'); setMaskId(m.id); setCompId(m.components[0].id);
     }
     setMaskAdding(null); setMaskPick(false); setMaskCat(null); setToolOpen(null);
     if (kind === 'luma' || kind === 'color') void ensurePickImg();
+  };
+  const createAi = async (model: AiModel) => {
+    const r = renderer.current, adding = maskAdding;
+    if (!r || aiBusy) return;
+    const what = `mask.kind.${model}` as MessageKey;
+    setMaskAdding(null);
+    setAiBusy({ what, phase: 'run', pct: -1 });
+    try {
+      const res = await aiSelect(r, model, (p) => setAiBusy({ what, phase: p.phase, pct: p.total ? p.done / p.total : -1 }));
+      if (res.coverage < 0.002 || res.coverage > 0.998) { showToast(t('ai.empty', { what: t(what) })); if (!masks.length) setMaskAdding('new'); return; }
+      createMask({ kind: 'ai', model, image: res.image }, adding);
+    } catch (e) {
+      logError('ai', e);
+      const msg = e instanceof Error ? e.message : String(e);
+      showToast(!navigator.onLine || /fetch|network|model \d/i.test(msg) ? t('ai.offline') : t('ai.failed', { msg }));
+      if (!masks.length) setMaskAdding('new');
+    } finally { setAiBusy(null); }
+  };
+  const pasteWithAi = async (params: Partial<BasicParams>, patch: Partial<EffectData>) => {
+    const r = renderer.current;
+    if (!r || aiBusy) return;
+    try {
+      const out: Mask[] = [];
+      for (const m of patch.masks ?? []) {
+        const comps = [];
+        for (const c of m.components) {
+          if (c.shape.kind !== 'ai') { comps.push(c); continue; }
+          const what = `mask.kind.${c.shape.model}` as MessageKey, model = c.shape.model;
+          setAiBusy({ what, phase: 'run', pct: -1 });
+          const res = await aiSelect(r, model, (p) => setAiBusy({ what, phase: p.phase, pct: p.total ? p.done / p.total : -1 }));
+          comps.push({ ...c, shape: { kind: 'ai' as const, model, image: res.image } });
+        }
+        out.push({ ...m, components: comps });
+      }
+      setLook(params, { ...patch, masks: out.length ? out : undefined }, 'paste');
+      showToast(t('menu.pasted'));
+    } catch (e) {
+      logError('ai', e);
+      showToast(t('ai.failed', { msg: e instanceof Error ? e.message : String(e) }));
+    } finally { setAiBusy(null); }
   };
   const ensurePickImg = async () => { if (!pickImg.current && renderer.current) pickImg.current = await renderer.current.pickSource(480, look.geo); return pickImg.current; };
   const brushRadius = 0.01 + Math.pow(brush.size / 100, 1.6) * 0.24; // image units
@@ -438,6 +482,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
             const patch: Partial<EffectData> = clip.hasCurve ? { curve: clip.curve && !isIdentityCurve(clip.curve) ? clip.curve : undefined } : {};
             if (clip.geo) { const g = fitCrop(srcW, srcH, sanitizeGeo({ ...geo, ...clip.geo })); patch.geo = isIdentityGeo(g) ? undefined : g; }
             if (clip.masks) { const mk = sanitizeMasks(clip.masks).map((m) => ({ ...m, id: maskUid('m'), components: m.components.map((c) => ({ ...c, id: maskUid('c') })) })); patch.masks = mk.length ? mk : undefined; }
+            // AI selections belong to the photo they were made on: detect them again on this one, like Lightroom
+            if (patch.masks?.some((m) => m.components.some((c) => c.shape.kind === 'ai'))) { void pasteWithAi(clip.params, patch); break; }
             setLook(clip.params, patch, 'paste');
           }
           showToast(t('menu.pasted'));
@@ -684,6 +730,16 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           {view.histogram && <div style={{ position: 'absolute', right: 12, top: 64, pointerEvents: 'none', ...fade, ...dim }}><Histogram data={hist} label={t('develop.histogram')} /></div>}
           {loading && <div role="status" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>{t(loading as MessageKey)}</div>}
         </Preview>
+        {aiBusy && (
+          <div className="ai-busy" role="status" aria-live="polite">
+            <div className="ai-spin" aria-hidden="true" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div>{aiBusy.phase === 'download' ? t('ai.download', { mb: (MODELS[netOf(aiBusy.what === 'mask.kind.sky' ? 'sky' : 'subject')].bytes / 1e6).toFixed(1) }) : t('ai.running', { what: t.lang === 'en' ? t(aiBusy.what).toLowerCase() : t(aiBusy.what) })}</div>
+              {aiBusy.phase === 'download' && <div className="ai-bar"><i style={{ width: `${Math.round(Math.max(0, aiBusy.pct) * 100)}%` }} /></div>}
+              <small>{t('ai.note')}</small>
+            </div>
+          </div>
+        )}
       </div>
 
       <header className="ed-top" style={{ ...fade, ...dim }}>
@@ -765,7 +821,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
         </div>
       )}
 
-      {mode === 'mask' && maskAdding && <NewMaskSheet op={maskAdding} onCreate={createMask} soon={(w) => showToast(t('develop.soonFeature', { what: t(w) }))}
+      {mode === 'mask' && maskAdding && <NewMaskSheet op={maskAdding} onCreate={(k) => createMask(k)} onAi={(m) => void createAi(m)}
         onClose={() => { setMaskAdding(null); if (!masks.length) leaveMask(true); }} />}
       {mode === 'mask' && maskSheet && curMask && <MaskOptionsSheet mask={curMask} index={masks.indexOf(curMask)} compId={curComp?.id ?? null} picking={maskPick}
         canDuplicate={masks.length < 8} onClose={() => setMaskSheet(false)} onEnd={endGesture}

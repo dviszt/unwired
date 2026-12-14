@@ -338,5 +338,13 @@
   "mask.opInt": "metszet",
   "mask.cancel": "Maszkolás elvetése",
   "mask.accept": "Maszkolás kész",
-  "develop.mode.maskTitle": "Maszkolás"
+  "develop.mode.maskTitle": "Maszkolás",
+  "mask.kind.ai": "AI-kijelölés",
+  "ai.download": "AI-modell letöltése · {mb} MB",
+  "ai.running": "{what} felismerése…",
+  "ai.failed": "Az AI-kijelölés nem sikerült: {msg}",
+  "ai.empty": "{what}: nem találtam ilyet a képen.",
+  "ai.offline": "Az első használathoz internet kell, hogy letöltsem a modellt.",
+  "ai.note": "A képet a telefon dolgozza fel, semmi nem kerül fel a netre.",
+  "ai.cancel": "Mégse"
 }

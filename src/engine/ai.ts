@@ -1,0 +1,143 @@
+// Pure helpers for the on-device selection models: input tensors, output decoding and edge refinement.
+// Everything here works on plain typed arrays so it runs in a worker and in unit tests alike.
+
+import type { AiModel } from '../doc/masks';
+export type { AiModel };
+export type NetModel = 'subject' | 'sky';
+
+export interface ModelInfo { file: string; bytes: number; sha256: string }
+/** Bundled with the app (served from our own origin) and fetched only on first use. */
+export const MODELS: Record<NetModel, ModelInfo> = {
+  subject: { file: 'models/subject-u2netp.onnx', bytes: 4574861, sha256: '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8' },
+  sky: { file: 'models/sky-deeplabv3-mnv2-ade20k.onnx', bytes: 9196056, sha256: '49f8e244f5b3aec845a9c98f51f25e379e051fea70a484416a609dc90a05110e' }
+};
+export const netOf = (m: AiModel): NetModel => (m === 'sky' ? 'sky' : 'subject');
+
+/** Bilinear sample of a single-channel float image at (x, y) in pixel-centre coordinates. */
+function sample(src: Float32Array, w: number, h: number, x: number, y: number) {
+  x = Math.min(w - 1, Math.max(0, x)); y = Math.min(h - 1, Math.max(0, y));
+  const x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1), fx = x - x0, fy = y - y0;
+  const a = src[y0 * w + x0], b = src[y0 * w + x1], c = src[y1 * w + x0], d = src[y1 * w + x1];
+  return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+}
+/** Area-averaged RGB of the source pixel block that maps to output pixel (ox, oy) — avoids aliasing when shrinking. */
+function boxRGB(rgba: Uint8Array, W: number, H: number, sx0: number, sy0: number, sx1: number, sy1: number, out: number[]) {
+  const x0 = Math.max(0, Math.floor(sx0)), y0 = Math.max(0, Math.floor(sy0));
+  const x1 = Math.min(W, Math.max(x0 + 1, Math.ceil(sx1))), y1 = Math.min(H, Math.max(y0 + 1, Math.ceil(sy1)));
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0, i = (y * W + x0) * 4; x < x1; x++, i += 4) { r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; n++; }
+  out[0] = r / n; out[1] = g / n; out[2] = b / n;
+}
+
+/** U²-Net-p input: the photo stretched to 320 × 320, NCHW, scaled to 0…1 by its maximum and ImageNet-normalised. */
+export function subjectInput(rgba: Uint8Array, W: number, H: number, S = 320): Float32Array {
+  const t = new Float32Array(3 * S * S), px = [0, 0, 0];
+  let max = 1;
+  for (let i = 0; i < rgba.length; i += 4) max = Math.max(max, rgba[i], rgba[i + 1], rgba[i + 2]);
+  const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225], sx = W / S, sy = H / S;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    boxRGB(rgba, W, H, x * sx, y * sy, (x + 1) * sx, (y + 1) * sy, px);
+    for (let c = 0; c < 3; c++) t[c * S * S + y * S + x] = (px[c] / max - mean[c]) / std[c];
+  }
+  return t;
+}
+/** U²-Net-p output (S × S saliency) → W × H probabilities, min–max normalised like the reference code. */
+export function subjectOutput(d: Float32Array, S: number, W: number, H: number): Float32Array {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of d) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const k = hi - lo > 1e-6 ? 1 / (hi - lo) : 0, out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = (sample(d, S, S, ((x + 0.5) * S) / W - 0.5, ((y + 0.5) * S) / H - 0.5) - lo) * k;
+  return out;
+}
+
+/** DeepLabV3 input: the photo fitted into 513 × 513 at the top left, padded with mid grey, NHWC scaled to −1…1. */
+export function skyInput(rgba: Uint8Array, W: number, H: number, S = 513): { tensor: Float32Array; nw: number; nh: number } {
+  const sc = S / Math.max(W, H), nw = Math.max(1, Math.round(W * sc)), nh = Math.max(1, Math.round(H * sc));
+  const t = new Float32Array(S * S * 3), px = [0, 0, 0], sx = W / nw, sy = H / nh;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const o = (y * S + x) * 3;
+    if (x >= nw || y >= nh) { t[o] = t[o + 1] = t[o + 2] = 0; continue; }
+    boxRGB(rgba, W, H, x * sx, y * sy, (x + 1) * sx, (y + 1) * sy, px);
+    t[o] = px[0] / 127.5 - 1; t[o + 1] = px[1] / 127.5 - 1; t[o + 2] = px[2] / 127.5 - 1;
+  }
+  return { tensor: t, nw, nh };
+}
+export const SKY_CLASS = 3; // ADE20K "sky"
+/** DeepLab logits [1, G, G, C] → softmax probability of the sky class over the valid region, resampled to W × H. */
+export function skyOutput(logits: Float32Array, G: number, C: number, nw: number, nh: number, W: number, H: number, S = 513): Float32Array {
+  const vw = Math.min(G, Math.ceil((nw * G) / S)), vh = Math.min(G, Math.ceil((nh * G) / S));
+  const p = new Float32Array(vw * vh);
+  for (let y = 0; y < vh; y++) for (let x = 0; x < vw; x++) {
+    const o = (y * G + x) * C;
+    let m = -Infinity;
+    for (let c = 0; c < C; c++) m = Math.max(m, logits[o + c]);
+    let s = 0;
+    for (let c = 0; c < C; c++) s += Math.exp(logits[o + c] - m);
+    p[y * vw + x] = Math.exp(logits[o + SKY_CLASS] - m) / s;
+  }
+  // output cell i covers input pixels ≈ i·S/G … the valid region spans nw × nh input pixels
+  const out = new Float32Array(W * H), fx = (nw * G) / S / W, fy = (nh * G) / S / H;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = sample(p, vw, vh, (x + 0.5) * fx - 0.5, (y + 0.5) * fy - 0.5);
+  return out;
+}
+
+/** Box mean with radius r (separable running sums, edge-normalised). */
+function boxMean(src: Float32Array, w: number, h: number, r: number): Float32Array {
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let s = 0;
+    for (let x = 0; x <= Math.min(r, w - 1); x++) s += src[row + x];
+    for (let x = 0; x < w; x++) {
+      const a = Math.max(0, x - r), b = Math.min(w - 1, x + r);
+      tmp[row + x] = s / (b - a + 1);
+      if (x + r + 1 < w) s += src[row + x + r + 1];
+      if (x - r >= 0) s -= src[row + x - r];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = 0; y <= Math.min(r, h - 1); y++) s += tmp[y * w + x];
+    for (let y = 0; y < h; y++) {
+      const a = Math.max(0, y - r), b = Math.min(h - 1, y + r);
+      out[y * w + x] = s / (b - a + 1);
+      if (y + r + 1 < h) s += tmp[(y + r + 1) * w + x];
+      if (y - r >= 0) s -= tmp[(y - r) * w + x];
+    }
+  }
+  return out;
+}
+
+/** Grey guided filter (He et al.): snaps a coarse probability map to the photo's edges (hair, branches, roof lines). */
+export function guidedFilter(guide: Float32Array, p: Float32Array, w: number, h: number, r: number, eps: number): Float32Array {
+  const n = w * h, Ip = new Float32Array(n), II = new Float32Array(n);
+  for (let i = 0; i < n; i++) { Ip[i] = guide[i] * p[i]; II[i] = guide[i] * guide[i]; }
+  const mI = boxMean(guide, w, h, r), mp = boxMean(p, w, h, r), mIp = boxMean(Ip, w, h, r), mII = boxMean(II, w, h, r);
+  const a = new Float32Array(n), b = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const cov = mIp[i] - mI[i] * mp[i], vr = mII[i] - mI[i] * mI[i];
+    a[i] = cov / (vr + eps); b[i] = mp[i] - a[i] * mI[i];
+  }
+  const ma = boxMean(a, w, h, r), mb = boxMean(b, w, h, r), q = new Float32Array(n);
+  for (let i = 0; i < n; i++) q[i] = ma[i] * guide[i] + mb[i];
+  return q;
+}
+
+/** Luminance 0…1 of an RGBA image, used as the guide. */
+export function greyOf(rgba: Uint8Array, w: number, h: number): Float32Array {
+  const g = new Float32Array(w * h);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (0.299 * rgba[j] + 0.587 * rgba[j + 1] + 0.114 * rgba[j + 2]) / 255;
+  return g;
+}
+
+/** Final mask bytes: refined, slightly contrast-stretched around 0.5 so confident areas are fully in or out, optionally inverted. */
+export function finishMask(guide: Float32Array, prob: Float32Array, w: number, h: number, invert: boolean): Uint8Array {
+  const L = Math.max(w, h), q = guidedFilter(guide, prob, w, h, Math.max(2, Math.round(L / 160)), 1e-3), out = new Uint8Array(w * h);
+  for (let i = 0; i < out.length; i++) {
+    let v = (q[i] - 0.5) * 1.25 + 0.5;
+    v = Math.min(1, Math.max(0, v));
+    if (invert) v = 1 - v;
+    out[i] = Math.round(v * 255);
+  }
+  return out;
+}

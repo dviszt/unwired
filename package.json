@@ -1,11 +1,11 @@
 {
   "name": "unwired",
   "private": true,
-  "version": "1.7.0",
+  "version": "1.8.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "npm run check:i18n && tsc --noEmit && vite build",
+    "build": "npm run check:i18n && node scripts/copy-ort.mjs && tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
     "check:i18n": "node scripts/check-i18n.mjs"
@@ -15,6 +15,7 @@
     "@fontsource/jetbrains-mono": "^5.1.0",
     "@fontsource/unbounded": "^5.1.0",
     "libraw-wasm": "^1.6.0",
+    "onnxruntime-web": "1.22.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^4.5.5"

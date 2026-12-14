@@ -2,7 +2,7 @@
 // Render worker: owns the WebGL2 context on an OffscreenCanvas and runs the multi-pass develop pipeline
 // for the live preview, the histogram, thumbnails and tiled full-resolution export.
 import { VERT, DEVELOP, BLUR, FINISH, GEO, PARAM_VEC4 } from './shaders';
-import { packMasks, MAX_MASKS, TEX_W, DAB, type Mask } from '../doc/masks';
+import { packMasks, validAiImage, MAX_MASKS, TEX_W, DAB, type Mask } from '../doc/masks';
 import { isIdentityGeo, outputSize, outputToSource, sourceBounds, compose, invert, type Affine, type Geometry } from './geometry';
 import type { ToWorker, FromWorker, RenderOpts, ExportFormat, Look, Source, RawFrame, ImageStats } from './protocol';
 import { PARAM_KEYS, DEFAULTS, curveLut, isIdentityCurve, type Lut3D } from '../doc/params';
@@ -26,7 +26,7 @@ let lastLook: Look | null = null;
 // masks
 let maskTex: WebGLTexture, brushTex: WebGLTexture | null = null;
 let maskCount = 0, brushW = 1, brushH = 1, brushDepth = 0;
-interface Layer { id: string; dabs: number; first: number; canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D; }
+interface Layer { id: string; dabs: number; first: number; canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D; key?: string; }
 let layers: Layer[] = [];
 let lastOpts: RenderOpts = { original: false, clipping: false };
 let histTimer: ReturnType<typeof setTimeout> | undefined;
@@ -264,17 +264,60 @@ function uploadLayer(i: number, l: Layer) {
   gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, brushW, brushH, 1, gl.RED, gl.UNSIGNED_BYTE, a);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
 }
+/** Decoded AI selections at brush-layer size, keyed by component, image and layer size. */
+const rasters = new Map<string, Uint8Array>();
+const rasterKey = (id: string, img: string) => `${id}|${brushW}x${brushH}|${img.length}|${img.slice(-48)}`;
+function aiComps(masks: Mask[] | undefined) {
+  const out: { id: string; image: string }[] = [];
+  for (const m of masks ?? []) if (!m.hidden) for (const c of m.components) if (c.shape.kind === 'ai') out.push({ id: c.id, image: c.shape.image });
+  return out;
+}
+const needsRasters = (masks: Mask[] | undefined) => aiComps(masks).some((c) => !rasters.has(rasterKey(c.id, c.image)));
+/** Decodes any AI selection images that are not ready yet (async; called before the look is applied). */
+async function ensureRasters(masks: Mask[] | undefined) {
+  for (const c of aiComps(masks)) {
+    const key = rasterKey(c.id, c.image);
+    if (rasters.has(key) || !validAiImage(c.image)) continue;
+    const bmp = await createImageBitmap(await (await fetch(c.image)).blob());
+    const cv = new OffscreenCanvas(brushW, brushH), cx = cv.getContext('2d')!;
+    cx.imageSmoothingQuality = 'high';
+    cx.drawImage(bmp, 0, 0, brushW, brushH);
+    bmp.close();
+    const px = cx.getImageData(0, 0, brushW, brushH).data, a = new Uint8Array(brushW * brushH);
+    for (let k = 0, j = 0; k < a.length; k++, j += 4) a[k] = px[j];
+    if (rasters.size > 24) rasters.delete(rasters.keys().next().value!);
+    rasters.set(key, a);
+  }
+}
+function uploadRaster(i: number, a: Uint8Array) {
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, brushTex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, brushW, brushH, 1, gl.RED, gl.UNSIGNED_BYTE, a);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+}
 /** Uploads the mask table and brings the brush layers up to date (only new dabs are drawn while painting). */
 function setMasks(masks: Mask[] | undefined) {
-  const brushes: { id: string; dabs: number[] }[] = [];
+  const brushes: { id: string; dabs: number[]; key?: string }[] = [];
   const layerOf = new Map<string, number>();
   for (const m of masks ?? []) {
     if (m.hidden) continue;
-    for (const c of m.components) if (c.shape.kind === 'brush') { layerOf.set(c.id, brushes.length); brushes.push({ id: c.id, dabs: c.shape.dabs }); }
+    for (const c of m.components) {
+      if (c.shape.kind === 'brush') { layerOf.set(c.id, brushes.length); brushes.push({ id: c.id, dabs: c.shape.dabs }); }
+      else if (c.shape.kind === 'ai') { layerOf.set(c.id, brushes.length); brushes.push({ id: c.id, dabs: [], key: rasterKey(c.id, c.shape.image) }); }
+    }
   }
   allocBrush(brushes.length);
   brushes.forEach((b, i) => {
     let l = layers[i];
+    if (b.key !== undefined) {
+      if (l && l.id === b.id && l.key === b.key && l.dabs >= 0) return;
+      const a = rasters.get(b.key) ?? new Uint8Array(brushW * brushH);
+      if (!l || l.id !== b.id) { const canvas = new OffscreenCanvas(1, 1); l = layers[i] = { id: b.id, dabs: -1, first: NaN, canvas, ctx: canvas.getContext('2d')! }; }
+      uploadRaster(i, a);
+      l.key = rasters.has(b.key) ? b.key : undefined; l.dabs = 0;
+      return;
+    }
+    if (l && l.key !== undefined) l = undefined as any;
     if (!l || l.id !== b.id) {
       const canvas = new OffscreenCanvas(brushW, brushH);
       l = layers[i] = { id: b.id, dabs: -1, first: NaN, canvas, ctx: canvas.getContext('2d')! };
@@ -552,13 +595,13 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     switch (m.type) {
       case 'init': init(m.canvas); break;
       case 'load': load(m.source); if (lastLook) queue(); break;
-      case 'render': setLook(m.look); lastOpts = m.opts; queue(); break;
+      case 'render': if (needsRasters(m.look.masks)) await ensureRasters(m.look.masks); setLook(m.look); lastOpts = m.opts; queue(); break;
       case 'lut': setLut(m.lut, m.amount); queue(); break;
-      case 'thumb': await thumb(m.size, m.reqId, m.look); break;
+      case 'thumb': if (needsRasters(m.look?.masks)) await ensureRasters(m.look?.masks); await thumb(m.size, m.reqId, m.look); break;
       case 'stats': stats(m.reqId); break;
       case 'straighten': straighten(m.reqId); break;
       case 'pickSource': { const r = renderSmallGeo(m.size, { params: { ...DEFAULTS }, geo: m.geo }, true); post({ type: 'pickSource', reqId: m.reqId, width: r.w, height: r.h, data: r.px }, [r.px.buffer]); break; }
-      case 'export': await exportImage(m.reqId, m.source, m.look, m.maxSide, m.format, m.quality); break;
+      case 'export': if (needsRasters(m.look.masks)) await ensureRasters(m.look.masks); await exportImage(m.reqId, m.source, m.look, m.maxSide, m.format, m.quality); break;
       case 'release': if (srcTex) { gl.deleteTexture(srcTex); srcTex = null; } lastLook = null; releasePool(); break;
     }
   } catch (err) {

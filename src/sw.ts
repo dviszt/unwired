@@ -13,6 +13,21 @@ precacheAndRoute(self.__WB_MANIFEST);
 registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html')));
 
 const INBOX = 'unwired-share-inbox';
+const AI_CACHE = 'unwired-ai-v1';
+
+// AI runtime and models (same origin only): fetched once on first use, then served from the cache, also offline.
+// Files are versioned by name, so the cache never needs revalidating; the worker still checks each model's SHA-256.
+registerRoute(
+  ({ url, sameOrigin }) => sameOrigin && /\/(ort|models)\/[\w.-]+\.(wasm|onnx|mjs)$/.test(url.pathname),
+  async ({ request }) => {
+    const cache = await caches.open(AI_CACHE);
+    const hit = await cache.match(request, { ignoreVary: true });
+    if (hit) return hit;
+    const res = await fetch(request);
+    if (res.ok && res.type === 'basic') await cache.put(request, res.clone());
+    return res;
+  }
+);
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
