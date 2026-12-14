@@ -4,11 +4,17 @@ import { useMemo, useState } from 'react';
 import { useT, type MessageKey } from '../i18n';
 import { DEFAULTS, PARAM_KEYS, type ParamKey } from '../doc/params';
 import { IconCheck, IconBack } from './icons';
+import type { Geometry } from '../engine/geometry';
 
-export interface CopyItem { id: string; label: MessageKey; keys: ParamKey[]; curve?: boolean; }
+export type GeoPart = 'crop' | 'angle' | 'orient';
+export interface CopyItem { id: string; label: MessageKey; keys: ParamKey[]; curve?: boolean; geo?: GeoPart; }
 export interface CopyGroup { id: string; label: MessageKey; items: CopyItem[]; }
 const k = (prefix: string) => PARAM_KEYS.filter((p) => p.startsWith(prefix));
 export const COPY_GROUPS: CopyGroup[] = [
+  { id: 'geometry', label: 'copy.group.geometry', items: [
+    { id: 'geo.crop', label: 'copy.item.crop', keys: [], geo: 'crop' },
+    { id: 'geo.angle', label: 'crop.straighten', keys: [], geo: 'angle' },
+    { id: 'geo.orient', label: 'copy.item.orient', keys: [], geo: 'orient' }] },
   { id: 'light', label: 'develop.tab.light', items: [
     ...(['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'] as ParamKey[]).map((p) => ({ id: p, label: `develop.param.${p}` as MessageKey, keys: [p] })),
     { id: 'curve', label: 'develop.sub.curve', keys: [], curve: true }] },
@@ -47,7 +53,7 @@ export function CopySheet({ isChanged, onCancel, onCopy }: Props) {
   const t = useT();
   const [sel, setSel] = useState<Set<string>>(() => {
     try { const v = JSON.parse(localStorage.getItem(SEL_KEY) ?? 'null'); if (Array.isArray(v)) return new Set(v.filter((x) => ALL_IDS.includes(x))); } catch { /* ignore */ }
-    return new Set(ALL_IDS);
+    return new Set(ALL_IDS.filter((id) => !id.startsWith('geo.'))); // like Lightroom: geometry is off unless chosen
   });
   const [open, setOpen] = useState<string | null>(null);
   const [selMenu, setSelMenu] = useState(false);
@@ -116,13 +122,20 @@ export function CopySheet({ isChanged, onCancel, onCopy }: Props) {
 }
 
 /** Builds the clipboard content from the chosen items. */
-export function pickSettings(items: CopyItem[], params: Record<ParamKey, number>, curve: unknown) {
-  const out: { params: Partial<Record<ParamKey, number>>; curve?: unknown; hasCurve: boolean } = { params: {}, hasCurve: false };
+export function pickSettings(items: CopyItem[], params: Record<ParamKey, number>, curve: unknown, geo: Geometry) {
+  const out: { params: Partial<Record<ParamKey, number>>; curve?: unknown; hasCurve: boolean; geo?: Partial<Geometry> } = { params: {}, hasCurve: false };
   for (const i of items) {
     for (const key of i.keys) out.params[key] = params[key];
     if (i.curve) { out.hasCurve = true; out.curve = curve ?? null; }
+    if (i.geo === 'crop') out.geo = { ...out.geo, crop: geo.crop, aspect: geo.aspect };
+    if (i.geo === 'angle') out.geo = { ...out.geo, angle: geo.angle };
+    if (i.geo === 'orient') out.geo = { ...out.geo, orient: geo.orient };
   }
   return out;
 }
-export const itemChanged = (i: CopyItem, params: Record<ParamKey, number>, curveChanged: boolean) =>
-  (i.curve ? curveChanged : false) || i.keys.some((key) => Math.abs(params[key] - DEFAULTS[key]) > 1e-6);
+export function itemChanged(i: CopyItem, params: Record<ParamKey, number>, curveChanged: boolean, geo: Geometry) {
+  if (i.geo === 'crop') return geo.crop.x > 1e-6 || geo.crop.y > 1e-6 || geo.crop.w < 1 - 1e-6 || geo.crop.h < 1 - 1e-6;
+  if (i.geo === 'angle') return Math.abs(geo.angle) > 1e-4;
+  if (i.geo === 'orient') return !(geo.orient[0] === 1 && geo.orient[3] === 1);
+  return (i.curve ? curveChanged : false) || i.keys.some((key) => Math.abs(params[key] - DEFAULTS[key]) > 1e-6);
+}

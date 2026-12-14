@@ -292,3 +292,19 @@ void main() {
   }
   outColor = vec4(clamp(outc, 0.0, 1.0), 1.0);
 }`;
+
+// 4. geometry – orientation, straighten and crop: samples the finished image (a render target, image top row last)
+//    through an affine map from output pixels to image pixels. Outside the image: dark grey.
+export const GEO = `#version 300 es
+precision highp float;
+uniform sampler2D uIn;
+uniform vec2 uInSize;
+uniform vec2 uOutSize;
+uniform mat3 uM;
+out vec4 outColor;
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, uOutSize.y - gl_FragCoord.y);
+  vec2 s = (uM * vec3(p, 1.0)).xy;
+  if (s.x < -0.5 || s.y < -0.5 || s.x > uInSize.x + 0.5 || s.y > uInSize.y + 0.5) { outColor = vec4(0.07, 0.07, 0.08, 1.0); return; }
+  outColor = vec4(texture(uIn, vec2(s.x / uInSize.x, 1.0 - s.y / uInSize.y)).rgb, 1.0);
+}`;

@@ -1,10 +1,12 @@
 /// <reference lib="webworker" />
 // Render worker: owns the WebGL2 context on an OffscreenCanvas and runs the multi-pass develop pipeline
 // for the live preview, the histogram, thumbnails and tiled full-resolution export.
-import { VERT, DEVELOP, BLUR, FINISH, PARAM_COUNT } from './shaders';
+import { VERT, DEVELOP, BLUR, FINISH, GEO, PARAM_COUNT } from './shaders';
+import { isIdentityGeo, outputSize, outputToSource, sourceBounds, compose, type Affine, type Geometry } from './geometry';
 import type { ToWorker, FromWorker, RenderOpts, ExportFormat, Look, Source, RawFrame, ImageStats } from './protocol';
 import { PARAM_KEYS, DEFAULTS, curveLut, isIdentityCurve, type Lut3D } from '../doc/params';
 import { rgb16ToHalfRGBA, downscaleRgb16 } from './half';
+import { estimateTilt } from './straighten';
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
@@ -13,9 +15,10 @@ let canvas: OffscreenCanvas;
 let maxTex = 4096;
 let floatTargets = false;
 type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> };
-let develop: Prog, blur: Prog, finish: Prog;
+let develop: Prog, blur: Prog, finish: Prog, geoP: Prog;
 let srcTex: WebGLTexture | null = null;
 let srcW = 0, srcH = 0, origW = 0, linearIn = false;
+let canvasW = 0, canvasH = 0;
 let curveTex: WebGLTexture, lutTex: WebGLTexture;
 let hasCurve = false, lutAmt = 0, lutSize = 2;
 let lastLook: Look | null = null;
@@ -53,6 +56,7 @@ function init(c: OffscreenCanvas) {
   develop = program(DEVELOP, [...common, 'uSrc', 'uSrcRect', 'uLinearIn', 'uBase', 'uCurve', 'uHasCurve', 'uLut', 'uLutAmt', 'uLutSize']);
   blur = program(BLUR, ['uIn', 'uInSize', 'uOutSize', 'uDir', 'uSigma']);
   finish = program(FINISH, [...common, 'uA', 'uS', 'uM', 'uL', 'uOriginal', 'uOrig', 'uSrcRect', 'uLinearIn', 'uClip', 'uEncode']);
+  geoP = program(GEO, ['uIn', 'uInSize', 'uOutSize', 'uM']);
   const buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -101,6 +105,24 @@ function target(name: string, w: number, h: number, fmt: 'f16' | 'u8' = 'f16'): 
 function releasePool() { for (const t of pool.values()) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); } pool.clear(); }
 
 function bindTex(unit: number, tex: WebGLTexture, target: number = gl.TEXTURE_2D) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target, tex); }
+
+/** Draws `inT` (a finished image of inW×inH) through `m` (output px → input px) into `out` of outW×outH. */
+function geoPass(inTex: WebGLTexture, inW: number, inH: number, m: Affine, out: WebGLFramebuffer | null, outW: number, outH: number) {
+  gl.useProgram(geoP.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, out); gl.viewport(0, 0, outW, outH);
+  bindTex(0, inTex); gl.uniform1i(geoP.u.uIn, 0);
+  gl.uniform2f(geoP.u.uInSize, inW, inH);
+  gl.uniform2f(geoP.u.uOutSize, outW, outH);
+  gl.uniformMatrix3fv(geoP.u.uM, false, [m[0], m[3], 0, m[1], m[4], 0, m[2], m[5], 1]);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+const activeGeo = (look: Look | null, opts?: RenderOpts): Geometry | null => {
+  const g = look?.geo;
+  if (!g || opts?.original) return null;
+  if (opts?.frame) return g.orient[0] === 1 && g.orient[3] === 1 && Math.abs(g.angle) < 1e-4 ? null : g;
+  return isIdentityGeo(g) ? null : g;
+};
+function sizeCanvas(w: number, h: number) { if (canvasW !== w || canvasH !== h) { canvas.width = w; canvas.height = h; canvasW = w; canvasH = h; } }
 
 function setParams(look: Look | null, original: boolean) {
   const p = !look || original ? DEFAULTS : look.params;
@@ -200,7 +222,7 @@ function load(source: Source) {
     srcW = f.width; srcH = f.height;
     linearIn = true;
   }
-  canvas.width = srcW; canvas.height = srcH;
+  sizeCanvas(srcW, srcH);
   releasePool();
 }
 
@@ -225,7 +247,18 @@ function drawToCanvas() {
   if (!srcTex || !lastLook) return;
   const t0 = performance.now();
   const full = { w: srcW, h: srcH };
-  runPipeline(srcTex, { x: 0, y: 0, w: srcW, h: srcH }, { x: 0, y: 0, w: srcW, h: srcH }, full, null, lastOpts, lastLook);
+  const g = activeGeo(lastLook, lastOpts);
+  const whole = { x: 0, y: 0, w: srcW, h: srcH };
+  if (!g) {
+    sizeCanvas(srcW, srcH);
+    runPipeline(srcTex, whole, whole, full, null, lastOpts, lastLook);
+  } else {
+    const o = outputSize(srcW, srcH, g, !!lastOpts.frame);
+    const G = target('pG', srcW, srcH, 'u8');
+    runPipeline(srcTex, whole, whole, full, G.fb, lastOpts, lastLook);
+    sizeCanvas(o.w, o.h);
+    geoPass(G.tex, srcW, srcH, outputToSource(srcW, srcH, g, o.w, o.h, !!lastOpts.frame), null, o.w, o.h);
+  }
   gl.flush();
   post({ type: 'rendered', ms: performance.now() - t0 });
   clearTimeout(histTimer);
@@ -240,6 +273,23 @@ function renderSmall(w: number, h: number, look: Look | null, opts: RenderOpts =
   gl.bindFramebuffer(gl.FRAMEBUFFER, out.fb);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
   return flipRows(px, w, h);
+}
+/** Like renderSmall, with orientation, straighten and crop applied; the long side of the result is at most `size`. */
+function renderSmallGeo(size: number, look: Look | null): { px: Uint8Array; w: number; h: number } {
+  const g = activeGeo(look);
+  if (!g) { const { w, h } = smallSize(size); return { px: renderSmall(w, h, look), w, h }; }
+  // develop at a size where the cropped output is about `size` on its long side
+  const full = outputSize(srcW, srcH, g);
+  const k = Math.min(1, size / Math.max(full.w, full.h));
+  const sw = Math.max(1, Math.round(srcW * k)), sh = Math.max(1, Math.round(srcH * k));
+  const G = target('hG', sw, sh, 'u8');
+  runPipeline(srcTex!, { x: 0, y: 0, w: sw, h: sh }, { x: 0, y: 0, w: sw, h: sh }, { w: sw, h: sh }, G.fb, { original: false, clipping: false }, look, 'h');
+  const o = outputSize(sw, sh, g);
+  const out = target('OUT8', o.w, o.h, 'u8');
+  geoPass(G.tex, sw, sh, outputToSource(sw, sh, g, o.w, o.h), out.fb, o.w, o.h);
+  const px = new Uint8Array(o.w * o.h * 4);
+  gl.readPixels(0, 0, o.w, o.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  return { px: flipRows(px, o.w, o.h), w: o.w, h: o.h };
 }
 function flipRows(px: Uint8Array, w: number, h: number): Uint8Array {
   const row = w * 4, tmp = new Uint8Array(row);
@@ -257,8 +307,7 @@ function smallSize(size: number) {
 
 function histogram() {
   if (!srcTex || !lastLook) return;
-  const { w, h } = smallSize(256);
-  const px = renderSmall(w, h, lastLook);
+  const { px } = renderSmallGeo(256, lastLook);
   const r = new Uint32Array(256), g = new Uint32Array(256), b = new Uint32Array(256), l = new Uint32Array(256);
   for (let i = 0; i < px.length; i += 4) {
     r[px[i]]++; g[px[i + 1]]++; b[px[i + 2]]++;
@@ -269,10 +318,9 @@ function histogram() {
 
 async function thumb(size: number, reqId: number, look?: Look) {
   if (!srcTex) return;
-  const { w, h } = smallSize(size);
   const keepCurve = lastLook;
   if (look) setLook(look);
-  const px = renderSmall(w, h, look ?? lastLook);
+  const { px, w, h } = renderSmallGeo(size, look ?? lastLook);
   if (look && keepCurve) setLook(keepCurve);
   const oc = new OffscreenCanvas(w, h);
   oc.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
@@ -302,6 +350,24 @@ function stats(reqId: number) {
   post({ type: 'stats', reqId, stats: st });
 }
 
+function straighten(reqId: number) {
+  if (!srcTex) return;
+  // Render at up to 3× the analysis size and box-average down: direct GPU minification would alias thin lines.
+  const k = Math.max(1, Math.min(3, Math.floor(Math.max(srcW, srcH) / 640)));
+  const { w: bw, h: bh } = smallSize(640 * k);
+  const big = renderSmall(bw, bh, null, { original: true, clipping: false });
+  const w = Math.floor(bw / k), h = Math.floor(bh / k);
+  const px = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let r = 0, g = 0, b = 0;
+    for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) { const i = ((y * k + dy) * bw + x * k + dx) * 4; r += big[i]; g += big[i + 1]; b += big[i + 2]; }
+    const o = (y * w + x) * 4, n = k * k;
+    px[o] = r / n; px[o + 1] = g / n; px[o + 2] = b / n; px[o + 3] = 255;
+  }
+  const res = estimateTilt(px, w, h);
+  post({ type: 'straighten', reqId, angle: Math.round(-res.tilt * 10) / 10, confidence: res.confidence });
+}
+
 const MIME: Record<ExportFormat, string> = { jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
 async function exportImage(reqId: number, source: { kind: 'blob'; blob: Blob } | { kind: 'raw'; frame: RawFrame }, look: Look, maxSide: number, format: ExportFormat, quality: number) {
@@ -313,7 +379,9 @@ async function exportImage(reqId: number, source: { kind: 'blob'; blob: Blob } |
   if (source.kind === 'blob') {
     const probe = await createImageBitmap(source.blob); fw = probe.width; fh = probe.height; probe.close();
   } else { fw = source.frame.width; fh = source.frame.height; }
-  const scale = maxSide > 0 ? Math.min(1, maxSide / Math.max(fw, fh)) : 1;
+  const g0 = activeGeo(look);
+  const ofull = g0 ? outputSize(fw, fh, g0) : { w: fw, h: fh };
+  const scale = maxSide > 0 ? Math.min(1, maxSide / Math.max(ofull.w, ofull.h)) : 1;
   let W = Math.max(1, Math.round(fw * scale)), H = Math.max(1, Math.round(fh * scale));
   if (source.kind === 'blob') {
     bitmap = scale < 1 ? await createImageBitmap(source.blob, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }) : await createImageBitmap(source.blob);
@@ -324,21 +392,28 @@ async function exportImage(reqId: number, source: { kind: 'blob'; blob: Blob } |
   }
   const keepLinear = linearIn;
   linearIn = source.kind === 'raw';
-  const out = new OffscreenCanvas(W, H);
+  const g = activeGeo(look);
+  const o = g ? outputSize(W, H, g) : { w: W, h: H };
+  const OW = o.w, OH = o.h;
+  const m: Affine | null = g ? outputToSource(W, H, g, OW, OH) : null;
+  const out = new OffscreenCanvas(OW, OH);
   const ctx = out.getContext('2d')!;
   const long = Math.max(W, H);
   const apron = Math.ceil(3 * Math.max(0.012 * long, 6 * (W / origW)) + 0.06 * 0.75 * long * Math.abs(look.params.distortion / 100) + 8);
-  const T = Math.max(256, Math.min(2048, maxTex - 2 * apron));
-  const tilesX = Math.ceil(W / T), tilesY = Math.ceil(H / T), total = tilesX * tilesY;
+  // Output tiles; with geometry a tile's source area is its turned bounding box, so leave room for √2 growth.
+  const T = Math.max(256, Math.min(2048, Math.floor((maxTex - 2 * apron - 4) / (g ? 1.42 : 1))));
+  const tilesX = Math.ceil(OW / T), tilesY = Math.ceil(OH / T), total = tilesX * tilesY;
   const tex = makeTex();
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  const outT = { w: 0, h: 0, t: null as Target | null };
   let done = 0;
   for (let ty = 0; ty < tilesY; ty++) {
     for (let tx = 0; tx < tilesX; tx++) {
-      const ix = tx * T, iy = ty * T, iw = Math.min(T, W - ix), ih = Math.min(T, H - iy);
-      const ex = Math.max(0, ix - apron), ey = Math.max(0, iy - apron);
-      const ew = Math.min(W, ix + iw + apron) - ex, eh = Math.min(H, iy + ih + apron) - ey;
+      const ix = tx * T, iy = ty * T, iw = Math.min(T, OW - ix), ih = Math.min(T, OH - iy);
+      // source region needed for this output tile (+ apron for blurs and lens correction)
+      let need = { x: ix, y: iy, w: iw, h: ih };
+      if (m) need = sourceBounds(m, ix, iy, iw, ih);
+      const ex = Math.max(0, Math.floor(need.x) - apron), ey = Math.max(0, Math.floor(need.y) - apron);
+      const ew = Math.max(1, Math.min(W, Math.ceil(need.x + need.w) + apron) - ex), eh = Math.max(1, Math.min(H, Math.ceil(need.y + need.h) + apron) - ey);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       if (bitmap) {
         gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, ex); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, ey); gl.pixelStorei(gl.UNPACK_ROW_LENGTH, W);
@@ -347,12 +422,22 @@ async function exportImage(reqId: number, source: { kind: 'blob'; blob: Blob } |
       } else if (raw) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, ew, eh, 0, gl.RGBA, gl.HALF_FLOAT, rgb16ToHalfRGBA(raw.data, W, ex, ey, ew, eh));
       }
-      const o = target('EXP8', ew, eh, 'u8'); outT.t = o;
       const rect = { x: ex, y: ey, w: ew, h: eh };
-      runPipeline(tex, rect, rect, { w: W, h: H }, o.fb, { original: false, clipping: false }, look, 'x');
       const px = new Uint8Array(iw * ih * 4);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, o.fb);
-      gl.readPixels(ix - ex, eh - (iy - ey) - ih, iw, ih, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      if (m) {
+        const dev = target('EXP8', ew, eh, 'u8');
+        runPipeline(tex, rect, rect, { w: W, h: H }, dev.fb, { original: false, clipping: false }, look, 'x');
+        const tileOut = target('EXPG', iw, ih, 'u8');
+        // tile-local output px → full output px → source px → px inside the developed region
+        const local = compose([1, 0, -ex, 0, 1, -ey], compose(m, [1, 0, ix, 0, 1, iy]));
+        geoPass(dev.tex, ew, eh, local, tileOut.fb, iw, ih);
+        gl.readPixels(0, 0, iw, ih, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      } else {
+        const o8 = target('EXP8', ew, eh, 'u8');
+        runPipeline(tex, rect, rect, { w: W, h: H }, o8.fb, { original: false, clipping: false }, look, 'x');
+        gl.bindFramebuffer(gl.FRAMEBUFFER, o8.fb);
+        gl.readPixels(ix - ex, eh - (iy - ey) - ih, iw, ih, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      }
       ctx.putImageData(new ImageData(new Uint8ClampedArray(flipRows(px, iw, ih).buffer), iw, ih), ix, iy);
       done++;
       post({ type: 'progress', reqId, done, total });
@@ -365,7 +450,7 @@ async function exportImage(reqId: number, source: { kind: 'blob'; blob: Blob } |
   releasePool();
   if (lastLook) setLook(lastLook);
   const blob = await out.convertToBlob({ type: MIME[format], quality: format === 'png' ? undefined : quality });
-  post({ type: 'exported', reqId, blob, width: W, height: H, ms: performance.now() - t0 });
+  post({ type: 'exported', reqId, blob, width: OW, height: OH, ms: performance.now() - t0 });
   if (lastLook) queue();
 }
 
@@ -379,6 +464,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       case 'lut': setLut(m.lut, m.amount); queue(); break;
       case 'thumb': await thumb(m.size, m.reqId, m.look); break;
       case 'stats': stats(m.reqId); break;
+      case 'straighten': straighten(m.reqId); break;
       case 'export': await exportImage(m.reqId, m.source, m.look, m.maxSide, m.format, m.quality); break;
       case 'release': if (srcTex) { gl.deleteTexture(srcTex); srcTex = null; } lastLook = null; releasePool(); break;
     }

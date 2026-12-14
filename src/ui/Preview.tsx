@@ -10,10 +10,13 @@ interface Props {
   onRedo: () => void;
   onTap?: () => void;
   bottomInset?: number; // height covered by a floating panel; small images centre above it, tall ones run under it
+  /** Crop mode: no zoom or gestures, the image fits above the panel with room for handles, `overlay` sits on the image. */
+  locked?: boolean;
+  overlay?: ReactNode;
   children?: ReactNode;
 }
 
-export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, children }: Props) {
+export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap, bottomInset = 0, locked = false, overlay, children }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ z: 1, x: 0, y: 0 });
@@ -33,7 +36,7 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
     // A fresh canvas per mount: transferControlToOffscreen can be called only once per element.
     const c = document.createElement('canvas');
     c.setAttribute('aria-hidden', 'true');
-    c.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block';
+    c.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;z-index:0';
     canvasHost.current!.appendChild(c);
     onReady(c);
     const ro = new ResizeObserver(() => { const r = wrap.current!.getBoundingClientRect(); setBox({ w: r.width, h: r.height }); });
@@ -43,15 +46,19 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
   }, []);
 
   // Fitted image size inside the preview box.
-  const fitW = box.w && box.h ? Math.min(box.w, box.h * aspect) : 0;
+  const PAD = 28;
+  const availW = locked ? box.w - 2 * PAD : box.w, availH = locked ? box.h - bottomInset - 2 * PAD : box.h;
+  const fitW = box.w && box.h ? Math.max(0, Math.min(availW, availH * aspect)) : 0;
   const fitH = fitW / (aspect || 1);
-  const lift = Math.max(0, Math.min(bottomInset, box.h - fitH)) / 2;
+  const lift = locked ? bottomInset / 2 : Math.max(0, Math.min(bottomInset, box.h - fitH)) / 2;
+  useEffect(() => { if (locked) setView({ z: 1, x: 0, y: 0 }); }, [locked]);
   const clampView = (z: number, x: number, y: number) => {
     const mx = Math.max(0, (fitW * z - box.w) / 2), my = Math.max(0, (fitH * z - box.h) / 2);
     return { z, x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
   };
 
   const down = (e: React.PointerEvent) => {
+    if (locked) return;
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
     maxFingers.current = Math.max(maxFingers.current, pts.current.size);
@@ -109,7 +116,9 @@ export function Preview({ onReady, aspect, onHoldOriginal, onUndo, onRedo, onTap
     <div ref={wrap} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()}
       style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden', touchAction: 'none', WebkitTouchCallout: 'none' } as React.CSSProperties}>
       <div ref={canvasHost} style={{ position: 'absolute', left: '50%', top: '50%', width: fitW, height: fitH,
-        transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y - (view.z > 1 ? 0 : lift)}px)) scale(${view.z})`, transition: 'transform .18s', transformOrigin: 'center', imageRendering: view.z > 2 ? 'pixelated' : 'auto' }} />
+        transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y - (view.z > 1 ? 0 : lift)}px)) scale(${view.z})`, transition: 'transform .18s', transformOrigin: 'center', imageRendering: view.z > 2 ? 'pixelated' : 'auto' }}>
+        {overlay && <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>{overlay}</div>}
+      </div>
       {children}
     </div>
   );

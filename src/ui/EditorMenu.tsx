@@ -73,7 +73,7 @@ const Row = ({ k, v }: { k: string; v: string }) => (
   </div>
 );
 
-export function InfoSheet({ name, file, mime, raw, width, height, size, created, onClose }: { name: string; file: string; mime: string; raw: boolean; width?: number; height?: number; size?: number; created: number; onClose: () => void }) {
+export function InfoSheet({ name, file, mime, raw, width, height, size, created, output, onClose }: { output?: { w: number; h: number }; name: string; file: string; mime: string; raw: boolean; width?: number; height?: number; size?: number; created: number; onClose: () => void }) {
   const t = useT();
   const mp = width && height ? (width * height) / 1e6 : 0;
   return (
@@ -82,6 +82,7 @@ export function InfoSheet({ name, file, mime, raw, width, height, size, created,
       <Row k={t('info.file')} v={file} />
       <Row k={t('info.type')} v={raw ? 'RAW' : (mime.split('/')[1] || mime).toUpperCase()} />
       {width && height && <Row k={t('info.dimensions')} v={`${width} × ${height} px · ${new Intl.NumberFormat(t.lang, { maximumFractionDigits: 1 }).format(mp)} MP`} />}
+      {output && <Row k={t('info.cropped')} v={`${output.w} × ${output.h} px · ${new Intl.NumberFormat(t.lang, { maximumFractionDigits: 1 }).format((output.w * output.h) / 1e6)} MP`} />}
       {size !== undefined && <Row k={t('info.size')} v={formatBytes(t.lang, size)} />}
       <Row k={t('info.created')} v={formatDate(t.lang, created)} />
     </Sheet>
@@ -90,7 +91,7 @@ export function InfoSheet({ name, file, mime, raw, width, height, size, created,
 
 export function HelpSheet({ onClose }: { onClose: () => void }) {
   const t = useT();
-  const keys: MessageKey[] = ['help.tap', 'help.hold', 'help.doubleTapSlider', 'help.fine', 'help.typeValue', 'help.pinch', 'help.twoFinger', 'help.threeFinger', 'help.wheel'];
+  const keys: MessageKey[] = ['help.tap', 'help.hold', 'help.doubleTapSlider', 'help.fine', 'help.typeValue', 'help.pinch', 'help.twoFinger', 'help.threeFinger', 'help.wheel', 'help.crop'];
   return (
     <Sheet title={t('menu.help')} onClose={onClose}>
       {keys.map((k) => <p key={k} style={{ margin: 0, padding: '11px 0', borderBottom: '1px solid #2A2D33', fontSize: 15, lineHeight: 1.4 }}>{t(k)}</p>)}

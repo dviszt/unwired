@@ -39,3 +39,7 @@ export const IconReset = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path
 export const IconCheck = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="m5 12 5 5 9-10" /></svg>;
 export const IconBalance = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" /></svg>;
 export const IconMoreV = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)} strokeWidth={3}><path d="M12 5v.01M12 12v.01M12 19v.01" /></svg>;
+export const IconRotate = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><rect x="4" y="9" width="11" height="11" rx="1.5" /><path d="M10 4h4a6 6 0 0 1 6 6v1" /><path d="m17 8 3 3 3-3" /></svg>;
+export const IconFlipH = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M12 3v18" strokeDasharray="2 2" /><path d="M9 7 3 17h6z" /><path d="m15 7 6 10h-6z" fill="currentColor" /></svg>;
+export const IconFlipV = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 12h18" strokeDasharray="2 2" /><path d="M7 9 17 3v6z" /><path d="m7 15 10 6v-6z" fill="currentColor" /></svg>;
+export const IconLevel = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 15 21 9" /><circle cx="12" cy="12" r="2.2" /><path d="M3 20h18" strokeDasharray="2 3" /></svg>;

@@ -37,6 +37,7 @@ export class Renderer {
       case 'progress': this.pending.get(m.reqId)?.onProgress?.(m.done, m.total); break;
       case 'thumb': this.settle(m.reqId, m.blob); break;
       case 'stats': this.settle(m.reqId, m.stats); break;
+      case 'straighten': this.settle(m.reqId, { angle: m.angle, confidence: m.confidence }); break;
       case 'exported': this.settle(m.reqId, m); break;
       case 'error':
         if (m.reqId !== undefined && this.pending.has(m.reqId)) { this.pending.get(m.reqId)!.reject(new Error(m.message)); this.pending.delete(m.reqId); }
@@ -56,6 +57,8 @@ export class Renderer {
   setLut(lut: Lut3D | null, amount: number) { this.worker.postMessage({ type: 'lut', lut, amount }); }
   thumb(size = 512, look?: Look): Promise<Blob> { return this.request({ type: 'thumb', size, look }); }
   stats(): Promise<ImageStats> { return this.request({ type: 'stats' }); }
+  /** Suggested straighten angle (degrees) from the photo's dominant near-horizontal / near-vertical lines. */
+  autoStraighten(): Promise<{ angle: number; confidence: number }> { return this.request({ type: 'straighten' }); }
 
   exportBlob(blob: Blob, look: Look, maxSide: number, format: ExportFormat, quality: number, onProgress?: (d: number, t: number) => void) {
     return this.request<{ blob: Blob; width: number; height: number; ms: number }>({ type: 'export', source: { kind: 'blob', blob }, look, maxSide, format, quality }, [], onProgress);

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../commands/store';
 import { useT, formatSigned, type MessageKey } from '../i18n';
-import { basicParamsOf, basicDataOf, BASIC_DEFAULTS, uid, type BasicParams, type Asset } from '../doc/model';
+import { basicParamsOf, basicDataOf, BASIC_DEFAULTS, uid, type BasicParams, type Asset, type EffectData } from '../doc/model';
 import { SPECS, HSL_BANDS, HSL_HUES, DEFAULTS, PARAM_KEYS, parseCube, isIdentityCurve, type ParamKey, type HslBand, type Lut3D, type Curve } from '../doc/params';
 import { Renderer, decodePreview } from '../engine/renderer';
 import { decodeRaw } from '../io/raw';
@@ -19,12 +19,14 @@ import { ExportSheet, type ExportRequest } from './ExportSheet';
 import { CurveEditor } from './CurveEditor';
 import { ColorWheel } from './ColorWheel';
 import { PresetsPanel, saveLookAsPreset, type LookState } from './PresetsPanel';
+import { CropOverlay } from './CropOverlay';
+import { IDENTITY_GEO, ASPECTS, sanitizeGeo, isIdentityGeo, fitCrop, cropForAspect, rotate90, flip, orientedSize, outputSize, type Geometry, type Aspect } from '../engine/geometry';
 import { CopySheet, pickSettings, itemChanged } from './CopySheet';
 import { EditorMenu, InfoSheet, HelpSheet, type ViewOptions } from './EditorMenu';
 import { IconBack, IconUndo, IconRedo, IconAuto, IconSun, IconThermo, IconEffects, IconDetail, IconOptics, IconPresets, IconCrop, IconAdjust, IconMask, IconRemove,
-  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconBalance } from './icons';
+  IconDownload, IconMoreV, IconCurve, IconGrading, IconMix, IconBalance, IconRotate, IconFlipH, IconFlipV, IconLevel, IconReset } from './icons';
 
-type Mode = 'presets' | 'adjust';
+type Mode = 'presets' | 'crop' | 'adjust';
 type Cat = 'light' | 'color' | 'effects' | 'detail' | 'optics';
 type Sub = 'curve' | 'mix' | 'grading' | null;
 type Region = 'Shadow' | 'Mid' | 'High' | 'balance';
@@ -92,10 +94,17 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   const isRaw = asset?.kind === 'raw';
   const params = useMemo(() => (layer ? basicParamsOf(layer) : { ...BASIC_DEFAULTS }), [layer]);
   const data = useMemo(() => (layer ? basicDataOf(layer) : {}), [layer]);
-  const look: LookState = useMemo(() => ({ params, curve: data.curve }), [params, data.curve]);
-  const aspect = asset?.width && asset?.height ? asset.width / asset.height : 1.5;
+  const geo: Geometry = useMemo(() => (data.geo ? sanitizeGeo(data.geo) : IDENTITY_GEO), [data.geo]);
+  const look: LookState = useMemo(() => ({ params, curve: data.curve, geo: isIdentityGeo(geo) ? undefined : geo }), [params, data.curve, geo]);
+  const srcW = asset?.width ?? 3000, srcH = asset?.height ?? 2000;
+  const aspect = (() => {
+    const o = mode === 'crop' ? orientedSize(srcW, srcH, geo.orient) : outputSize(srcW, srcH, geo);
+    return o.w / o.h;
+  })();
+  const geoStart = useRef<Geometry | null>(null);
+  const setGeo = (g: Geometry, label: string, gestureKey?: string) => setLook({}, { geo: isIdentityGeo(g) ? undefined : g }, label, gestureKey);
   const budget = budgetFor(caps?.tier ?? 'mid');
-  const clip = useMemo(() => lsGet<{ params: Partial<BasicParams>; curve?: Curve | null; hasCurve?: boolean }>(LS.clip), [menu]); // eslint-disable-line react-hooks/exhaustive-deps
+  const clip = useMemo(() => lsGet<{ params: Partial<BasicParams>; curve?: Curve | null; hasCurve?: boolean; geo?: Partial<Geometry> }>(LS.clip), [menu]); // eslint-disable-line react-hooks/exhaustive-deps
   const prev = useMemo(() => lsGet<LookState & { project: string }>(LS.prev), []);
 
   const onCanvas = useCallback((canvas: HTMLCanvasElement) => {
@@ -133,8 +142,8 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
 
   useEffect(() => () => { clearTimeout(thumbTimer.current); renderer.current?.dispose(); }, []);
   useEffect(() => {
-    renderer.current?.render(look, { original: holdOriginal || view.compare, clipping: view.clipping });
-  }, [look, holdOriginal, view.compare, view.clipping, rendererReady]);
+    renderer.current?.render(look, { original: holdOriginal || view.compare, clipping: view.clipping, frame: mode === 'crop' });
+  }, [look, holdOriginal, view.compare, view.clipping, rendererReady, mode]);
 
   useEffect(() => {
     const r = renderer.current; if (!r || !project) return;
@@ -234,12 +243,16 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       case 'paste':
         if (clip) {
           if (clip.hasCurve === undefined) applyLook(clip as LookState, 'paste'); // older clipboard: a full look
-          else setLook(clip.params, clip.hasCurve ? { curve: clip.curve && !isIdentityCurve(clip.curve) ? clip.curve : undefined } : {}, 'paste');
+          else {
+            const patch: Partial<EffectData> = clip.hasCurve ? { curve: clip.curve && !isIdentityCurve(clip.curve) ? clip.curve : undefined } : {};
+            if (clip.geo) { const g = fitCrop(srcW, srcH, sanitizeGeo({ ...geo, ...clip.geo })); patch.geo = isIdentityGeo(g) ? undefined : g; }
+            setLook(clip.params, patch, 'paste');
+          }
           showToast(t('menu.pasted'));
         }
         break;
       case 'previous': if (prev) { applyLook(prev, 'previous'); showToast(t('menu.previousApplied')); } break;
-      case 'reset': setLook({ ...DEFAULTS }, { curve: undefined, lut: undefined }, 'reset'); break;
+      case 'reset': setLook({ ...DEFAULTS }, { curve: undefined, lut: undefined, geo: undefined }, 'reset'); break;
     }
   };
 
@@ -281,7 +294,43 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
 
   let panelH = 212;
   let body: JSX.Element;
-  if (mode === 'presets') {
+  if (mode === 'crop') {
+    panelH = 214;
+    const angleSpec = { min: -45, max: 45 };
+    const autoStraighten = async () => {
+      if (!renderer.current) return;
+      try {
+        const r = await renderer.current.autoStraighten();
+        if (Math.abs(r.angle) < 0.05 || r.confidence < 0.15) { showToast(t('crop.autoNone')); return; }
+        const base: Geometry = { ...geo, angle: geo.orient[0] * geo.orient[3] - geo.orient[1] * geo.orient[2] < 0 ? -r.angle : r.angle };
+        setGeo(fitCrop(srcW, srcH, base), 'geo.auto');
+        showToast(t('crop.autoDone', { angle: new Intl.NumberFormat(t.lang, { maximumFractionDigits: 1, signDisplay: 'exceptZero' }).format(base.angle) }));
+      } catch (err) { logError('straighten', err); }
+    };
+    body = <>
+      <div className="ed-tools" style={{ justifyContent: 'space-between', ...fadeOut }}>
+        <button className="ed-tool" onClick={() => void autoStraighten()} disabled={readOnly}><IconLevel />{t('crop.auto')}</button>
+        <span style={{ display: 'flex', gap: 2 }}>
+          <button className="icon-btn" aria-label={t('crop.rotate')} onClick={() => setGeo(fitCrop(srcW, srcH, rotate90(geo)), 'geo.rotate')}><IconRotate /></button>
+          <button className="icon-btn" aria-label={t('crop.flipH')} onClick={() => setGeo(flip(geo, 'h'), 'geo.flipH')}><IconFlipH /></button>
+          <button className="icon-btn" aria-label={t('crop.flipV')} onClick={() => setGeo(flip(geo, 'v'), 'geo.flipV')}><IconFlipV /></button>
+          <button className="icon-btn" aria-label={t('crop.reset')} disabled={isIdentityGeo(geo)} onClick={() => setGeo(IDENTITY_GEO, 'geo.reset')}><IconReset /></button>
+        </span>
+      </div>
+      <div className="chips" role="group" aria-label={t('crop.aspect')} style={{ margin: '2px 0 6px', ...fadeOut }}>
+        {ASPECTS.map((a) => (
+          <button key={a} className="chip-btn" style={{ height: 34, padding: '0 12px', fontSize: 14 }} aria-pressed={geo.aspect === a}
+            onClick={() => setGeo(a === 'free' ? { ...geo, aspect: 'free' } : cropForAspect(srcW, srcH, geo, a as Aspect), 'geo.aspect')}>
+            {a === 'free' || a === 'orig' ? t(`crop.aspect.${a}` as MessageKey) : a}
+          </button>
+        ))}
+      </div>
+      <Slider id="s-angle" label={t('crop.straighten')} value={Math.round(geo.angle * 10) / 10} min={angleSpec.min} max={angleSpec.max} step={0.1} digits={1} defaultValue={0}
+        hidden={!!active && active !== 'angle'} onActive={(on) => setActive(on ? 'angle' : null)}
+        onChange={(v) => { const start = geoStart.current ?? (geoStart.current = geo); setGeo(fitCrop(srcW, srcH, { ...start, angle: v }), 'geo.angle', 'geo.angle'); }}
+        onEnd={() => { geoStart.current = null; endGesture(); }} />
+    </>;
+  } else if (mode === 'presets') {
     panelH = 320;
     body = <PresetsPanel renderer={rendererReady} current={look} userVersion={userPresetsVersion} lut={data.lut ? { name: data.lut.name, amount: data.lut.amount } : undefined}
       onApply={(l, label, gk) => setLook(l.params, { curve: l.curve }, label, gk)} onEnd={endGesture}
@@ -355,6 +404,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
 
   const hideAll = !chrome;
   const inSub = mode === 'adjust' && sub !== null;
+  const cropOverlay = mode === 'crop' && !loading && !holdOriginal ? (
+    <CropOverlay geo={geo} W={srcW} H={srcH} grid={active === 'angle' ? 'fine' : 'thirds'} label={t('develop.mode.crop')}
+      onChange={(g) => setGeo(g, 'geo.crop', 'geo.crop')} onEnd={endGesture} />
+  ) : null;
   const showBars = !inSub;
   const barsSpace = showBars ? `${barsH}px` : 'env(safe-area-inset-bottom)';
   const fade = { transition: 'opacity .18s' };
@@ -367,7 +420,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
   return (
     <div className="app" style={{ display: 'block', padding: 0, background: '#000' }}>
       <div style={{ position: 'absolute', left: 0, right: 0, top: hideAll ? 0 : top, bottom: hideAll ? 0 : barsSpace, zIndex: 1 }}>
-        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll ? 0 : panelH}>
+        <Preview onReady={onCanvas} aspect={aspect} onHoldOriginal={setHoldOriginal} onUndo={undo} onRedo={redo} onTap={() => { setMenu(false); setChrome((c) => !c); }} bottomInset={hideAll ? 0 : panelH} locked={mode === 'crop'} overlay={cropOverlay}>
           <div style={{ position: 'absolute', left: 0, right: 0, top: 64, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
             {(holdOriginal || view.compare) && !active && <span className="chip" style={{ background: 'rgba(16,17,20,.86)', color: 'var(--bone)' }}>{t('develop.holdForOriginal')}</span>}
             {activeKey && (
@@ -412,7 +465,7 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
           )}
           <nav className="ed-modes" aria-label={t('workspace.develop')}>
             <button className="ed-mode" aria-label={t('develop.mode.presets')} aria-pressed={mode === 'presets'} onClick={() => setMode('presets')}><IconPresets /></button>
-            <button className="ed-mode soon" aria-label={t('develop.mode.crop')} onClick={() => soon('develop.mode.crop')}><IconCrop /></button>
+            <button className="ed-mode" aria-label={t('develop.mode.crop')} aria-pressed={mode === 'crop'} onClick={() => { setMode('crop'); setSub(null); }}><IconCrop /></button>
             <button className="ed-mode" aria-label={t('develop.mode.adjust')} aria-pressed={mode === 'adjust'} onClick={() => setMode('adjust')}><IconAdjust /></button>
             <button className="ed-mode soon" aria-label={t('develop.mode.mask')} onClick={() => soon('develop.mode.mask')}><IconMask /></button>
             <button className="ed-mode soon" aria-label={t('develop.mode.remove')} onClick={() => soon('develop.mode.remove')}><IconRemove /></button>
@@ -423,10 +476,10 @@ export function Develop({ caps }: { caps: DeviceCaps | null }) {
       {menu && <EditorMenu top="calc(env(safe-area-inset-top) + 56px)" view={view} canPaste={!!clip} canPrevious={!!prev && prev.project !== project.id} readOnly={readOnly}
         onClose={() => setMenu(false)} onAction={menuAction} onView={setView} />}
       {sheet === 'export' && <ExportSheet name={project.name} busy={exportBusy} result={exportResult} onStart={startExport} onClose={() => setSheet(null)} />}
-      {sheet === 'info' && asset && <InfoSheet name={project.name} file={asset.name} mime={asset.mime} raw={!!isRaw} width={asset.width} height={asset.height} size={asset.size} created={project.created} onClose={() => setSheet(null)} />}
+      {sheet === 'info' && asset && <InfoSheet output={isIdentityGeo(geo) ? undefined : outputSize(srcW, srcH, geo)} name={project.name} file={asset.name} mime={asset.mime} raw={!!isRaw} width={asset.width} height={asset.height} size={asset.size} created={project.created} onClose={() => setSheet(null)} />}
       {sheet === 'help' && <HelpSheet onClose={() => setSheet(null)} />}
-      {sheet === 'copy' && <CopySheet isChanged={(i) => itemChanged(i, params, !isIdentityCurve(data.curve))} onCancel={() => setSheet(null)}
-        onCopy={(items) => { lsSet(LS.clip, pickSettings(items, params, data.curve)); setSheet(null); showToast(t('menu.copied')); }} />}
+      {sheet === 'copy' && <CopySheet isChanged={(i) => itemChanged(i, params, !isIdentityCurve(data.curve), geo)} onCancel={() => setSheet(null)}
+        onCopy={(items) => { lsSet(LS.clip, pickSettings(items, params, data.curve, geo)); setSheet(null); showToast(t('menu.copied')); }} />}
     </div>
   );
 }

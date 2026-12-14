@@ -7,12 +7,13 @@ import { recommend } from '../presets/recommend';
 import { parseXmp } from '../presets/xmp';
 import { DEFAULTS, PARAM_KEYS, SPECS, IDENTITY_CURVE, isIdentityCurve, type Curve, type DevelopParams } from '../doc/params';
 import * as storage from '../io/storage';
+import type { Geometry } from '../engine/geometry';
 import type { Renderer } from '../engine/renderer';
 import { Slider } from './Slider';
 import { IconPlus } from './icons';
 import { logError } from '../util/log';
 
-export interface LookState { params: DevelopParams; curve?: Curve; }
+export interface LookState { params: DevelopParams; curve?: Curve; geo?: Geometry; }
 type Tab = 'recommended' | 'categories' | 'yours';
 type Filter = 'all' | 'subtle' | 'strong' | 'bw' | 'cool' | 'warm';
 const FILTERS: Filter[] = ['all', 'subtle', 'strong', 'bw', 'cool', 'warm'];
@@ -33,7 +34,7 @@ export function applyPreset(base: LookState, p: Preset, amount: number): LookSta
   const target: DevelopParams = { ...DEFAULTS, ...p.params } as DevelopParams;
   const params = { ...base.params };
   for (const k of PARAM_KEYS) params[k] = k === 'bw' ? (amount >= 0.5 ? target.bw : base.params.bw) : Math.min(SPECS[k].max, Math.max(SPECS[k].min, base.params[k] + (target[k] - base.params[k]) * amount));
-  return { params, curve: blendCurve(base.curve, p.curve, amount) };
+  return { params, curve: blendCurve(base.curve, p.curve, amount), geo: base.geo };
 }
 
 /** How strongly a preset changes a photo, for the Subtle / Strong filters. */
@@ -117,7 +118,7 @@ export function PresetsPanel({ renderer, current, lut, userVersion, onApply, onE
         const p = all.find((x) => x.id === id);
         if (!p) continue;
         try {
-          const blob = await renderer.thumb(240, applyPreset({ params: { ...DEFAULTS } }, p, 1));
+          const blob = await renderer.thumb(240, { ...applyPreset({ params: { ...DEFAULTS } }, p, 1), geo: base.current.geo });
           setThumbs((m) => ({ ...m, [id]: URL.createObjectURL(blob) }));
         } catch (err) { logError('preset-thumb', err); }
       }

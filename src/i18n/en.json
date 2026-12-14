@@ -240,5 +240,21 @@
   "copy.changed": "modified",
   "copy.details": "details",
   "copy.item.wb": "White balance",
-  "copy.note": "Pasting changes only the selected settings on the other photo and leaves everything else as it is. Your choice is remembered."
+  "copy.note": "Pasting changes only the selected settings on the other photo and leaves everything else as it is. Your choice is remembered.",
+  "crop.auto": "Auto",
+  "crop.autoNone": "No clear horizontal or vertical lines found.",
+  "crop.autoDone": "Straightened by {angle}°",
+  "crop.rotate": "Rotate 90°",
+  "crop.flipH": "Flip horizontal",
+  "crop.flipV": "Flip vertical",
+  "crop.reset": "Reset crop",
+  "crop.aspect": "Aspect ratio",
+  "crop.aspect.free": "Free",
+  "crop.aspect.orig": "Original",
+  "crop.straighten": "Straighten",
+  "copy.group.geometry": "Crop & geometry",
+  "copy.item.crop": "Crop",
+  "copy.item.orient": "Rotate & flip",
+  "info.cropped": "Cropped size",
+  "help.crop": "In Crop, drag the corners or edges; drag inside the frame to move it."
 }

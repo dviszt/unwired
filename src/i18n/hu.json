@@ -240,5 +240,21 @@
   "copy.changed": "módosítva",
   "copy.details": "részletek",
   "copy.item.wb": "Fehéregyensúly",
-  "copy.note": "Beillesztéskor csak a kijelölt beállítások változnak a másik képen, minden mást meghagy. A választásodat megjegyzi."
+  "copy.note": "Beillesztéskor csak a kijelölt beállítások változnak a másik képen, minden mást meghagy. A választásodat megjegyzi.",
+  "crop.auto": "Auto",
+  "crop.autoNone": "Nem találtam egyértelmű vízszintes vagy függőleges vonalat.",
+  "crop.autoDone": "Kiegyenesítve: {angle}°",
+  "crop.rotate": "Forgatás 90°-kal",
+  "crop.flipH": "Vízszintes tükrözés",
+  "crop.flipV": "Függőleges tükrözés",
+  "crop.reset": "Vágás visszaállítása",
+  "crop.aspect": "Képarány",
+  "crop.aspect.free": "Szabad",
+  "crop.aspect.orig": "Eredeti",
+  "crop.straighten": "Kiegyenesítés",
+  "copy.group.geometry": "Vágás és geometria",
+  "copy.item.crop": "Vágás",
+  "copy.item.orient": "Forgatás és tükrözés",
+  "info.cropped": "Vágott méret",
+  "help.crop": "Vágásnál húzd a sarkokat vagy az éleket; a keretet belül megfogva mozgathatod."
 }

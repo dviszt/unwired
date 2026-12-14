@@ -1,10 +1,11 @@
 import type { BasicParams } from '../doc/model';
 import type { Curve, Lut3D } from '../doc/params';
+import type { Geometry } from './geometry';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp';
-export interface RenderOpts { original: boolean; clipping: boolean; }
+export interface RenderOpts { original: boolean; clipping: boolean; frame?: boolean; } // frame: show the whole turned frame (crop mode)
 export interface Caps { renderer: 'webgl2'; maxTexture: number; gpu: string; floatTargets: boolean; }
-export interface Look { params: BasicParams; curve?: Curve; }
+export interface Look { params: BasicParams; curve?: Curve; geo?: Geometry; }
 
 /** A decoded RAW frame: 16-bit linear RGB, 3 values per pixel. */
 export interface RawFrame { width: number; height: number; data: Uint16Array; }
@@ -17,6 +18,7 @@ export type ToWorker =
   | { type: 'lut'; lut: Lut3D | null; amount: number }
   | { type: 'thumb'; size: number; reqId: number; look?: Look }
   | { type: 'stats'; reqId: number }
+  | { type: 'straighten'; reqId: number }
   | { type: 'export'; reqId: number; source: { kind: 'blob'; blob: Blob } | { kind: 'raw'; frame: RawFrame }; look: Look; maxSide: number; format: ExportFormat; quality: number }
   | { type: 'release' };
 
@@ -29,5 +31,6 @@ export type FromWorker =
   | { type: 'histogram'; r: Uint32Array; g: Uint32Array; b: Uint32Array; l: Uint32Array }
   | { type: 'thumb'; reqId: number; blob: Blob }
   | { type: 'stats'; reqId: number; stats: ImageStats }
+  | { type: 'straighten'; reqId: number; angle: number; confidence: number }
   | { type: 'progress'; reqId: number; done: number; total: number }
   | { type: 'exported'; reqId: number; blob: Blob; width: number; height: number; ms: number };
