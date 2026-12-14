@@ -7,7 +7,7 @@ import { renderFace, faceCrop, FACE_DEFAULTS, PERFECT, type FaceParams, type Lig
 import { aiFaces, aiSelectPixels, type Face } from '../../engine/aiClient';
 import { AI_LOOKS, geminiEdit, geminiKey, promptOf, setGeminiKey, testKey, type AiLook } from '../../engine/gemini';
 import { useLang } from '../../i18n';
-import { HSlider } from './PaintWidgets';
+import { Slider } from '../Slider';
 import { logError } from '../../util/log';
 
 type Tab = 'retouch' | 'makeup' | 'shape' | 'eyes' | 'hair' | 'light' | 'extras' | 'ai';
@@ -43,13 +43,15 @@ let consentSession = false;
 const COLORS = { lips: ['#b3243f', '#d6456b', '#8a1c3a', '#e07a6a', '#5a1a2a', '#c0506a'], blush: ['#e8657a', '#f08a7a', '#d86a9a', '#c87060'], shadow: ['#7a4a8a', '#5a3a2a', '#3a5a8a', '#b08050', '#2a2a2a'], eye: ['#3a7bd5', '#4caf50', '#8d5524', '#7e57c2', '#9e9e9e', '#00bcd4'], hair: ['#8a3b1e', '#d4a35a', '#2b1b14', '#c0392b', '#7b4bb5', '#e8e2d0', '#3a6bd8', '#e86aa0'] };
 
 export interface PanelHistory { undo: () => void; redo: () => void }
-export function FacePanel({ doc, onClose, onToast, onBusy, onLayer, onFocus, history }: { doc: PaintDoc; onClose: () => void; onToast: (s: string) => void; onBusy: (s: string | null) => void; onLayer: (id: string) => void; onFocus: (r: Rect, panelHeight: number) => void; history: { current: PanelHistory | null } }) {
+export function FacePanel({ doc, onClose, onToast, onBusy, onLayer, onFocus, history, hidden, onSliding }: { hidden: boolean; onSliding: (on: boolean) => void; doc: PaintDoc; onClose: () => void; onToast: (s: string) => void; onBusy: (s: string | null) => void; onLayer: (id: string) => void; onFocus: (r: Rect, panelHeight: number) => void; history: { current: PanelHistory | null } }) {
   const lang = useLang((s) => s.lang), S = T[lang === 'en' ? 'en' : 'hu'];
   const [faces, setFaces] = useState<Face[] | null>(null);
   const [fi, setFi] = useState(0);
   const [tab, setTab] = useState<Tab>('retouch');
   const [p, setP] = useState<FaceParams>(FACE_DEFAULTS);
   const [before, setBefore] = useState(false);
+  const [sliding, setSliding] = useState<string | null>(null);
+  const slide = (k: string | null) => { setSliding(k); onSliding(!!k); };
   const panel = useRef<HTMLDivElement>(null);
   // undo / redo of slider changes while the panel is open (the top-bar buttons drive it)
   const past = useRef<FaceParams[]>([]), future = useRef<FaceParams[]>([]), lastPush = useRef(0), cur = useRef(p); cur.current = p;
@@ -186,11 +188,12 @@ export function FacePanel({ doc, onClose, onToast, onBusy, onLayer, onFocus, his
   const want = (look: AiLook | string) => { if (consentSession) void runAi(look); else setAsk({ look }); };
 
   const set = (q: Partial<FaceParams>) => change((x) => ({ ...x, ...q }));
-  const sl = (k: keyof FaceParams, label: string, min = 0, max = 100) => <HSlider key={k} label={label} value={p[k] as number} min={min} max={max} reset={FACE_DEFAULTS[k] as number} onChange={(v) => set({ [k]: v } as Partial<FaceParams>)} />;
+  const sl = (k: keyof FaceParams, label: string, min = 0, max = 100) => <Slider key={k} id={`fc-${k}`} label={label} value={p[k] as number} min={min} max={max} defaultValue={FACE_DEFAULTS[k] as number}
+    hidden={!!sliding && sliding !== k} onActive={(on) => slide(on ? k : null)} onChange={(v) => set({ [k]: v } as Partial<FaceParams>)} onEnd={() => {}} />;
   const sw = (list: string[], cur: string | null, pick: (c: string) => void) => <div className="pt-swatches" style={{ gridTemplateColumns: 'repeat(8, 1fr)', padding: '2px 0 6px' }}>{list.map((c) => <button key={c} style={{ background: c, boxShadow: cur === c ? '0 0 0 2px #fff' : undefined }} aria-label={c} onClick={() => pick(c)} />)}<input type="color" value={cur ?? '#888888'} onChange={(e) => pick(e.target.value)} aria-label="+" /></div>;
   const groups = [...new Set(AI_LOOKS.map((l) => l.group))];
   return (
-    <div className="pt-filter fc-panel" data-ui ref={panel}>
+    <div className={'pt-filter fc-panel' + (sliding ? ' sliding' : '') + (hidden && !sliding ? ' away' : '')} data-ui ref={panel}>
       <div className="fc-head">
         <button className="fc-ico" aria-label={S.cancel} onClick={onClose}>✕</button>
         <b>{S.title}</b>
@@ -200,7 +203,7 @@ export function FacePanel({ doc, onClose, onToast, onBusy, onLayer, onFocus, his
         <button className="fc-ico ok" aria-label={S.apply} disabled={!face} onClick={() => void apply()}>✓</button>
       </div>
       {face && <>
-        <div className="pt-filter-body">
+        <div className="pt-filter-body fc-body">
           {tab === 'retouch' && <>
             <div className="pt-opt-row"><button className="pt-chip primary" onClick={() => change({ ...FACE_DEFAULTS, ...PERFECT, glasses: p.glasses, glassesColor: p.glassesColor, glassesTint: p.glassesTint })}>{S.perfect}</button><button className="pt-chip" onClick={() => change(FACE_DEFAULTS)}>{S.reset}</button></div>
             {sl('smooth', S.smooth)}{sl('blemish', S.blemish)}{sl('underEye', S.underEye)}{sl('contour', S.contour)}

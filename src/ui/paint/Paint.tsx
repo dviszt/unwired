@@ -51,6 +51,8 @@ export function Paint() {
   const [xf, setXf] = useState<TransformState | null>(null);
   const [view, setView] = useState<View | null>(null);
   const panelHistory = useRef<PanelHistory | null>(null);
+  const [faceUi, setFaceUi] = useState({ hidden: false, sliding: false });   // face studio: tap the picture to hide the controls; they fade while a slider moves
+  const tapAt = useRef<{ x: number; y: number; t: number } | null>(null);
   const undo = () => { if (panelHistory.current) panelHistory.current.undo(); else if (!painter.current?.active) doc?.undo(); };
   const redo = () => { if (panelHistory.current) panelHistory.current.redo(); else doc?.redo(); };
   const [textEdit, setTextEdit] = useState<{ id: string | null; spec: TextSpec } | null>(null);
@@ -116,7 +118,13 @@ export function Paint() {
 
   // ---- tool input ----
   const input: ToolInput | null = useMemo(() => {
-    if (!doc || panel === 'text' || panel === 'face' || xf) return null;
+    if (panel === 'face') return {
+      down: (_s, e) => { tapAt.current = { x: e.clientX, y: e.clientY, t: e.timeStamp }; },
+      move: (_p, e) => { const t = tapAt.current; if (t && Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) tapAt.current = null; },
+      up: (_s, e) => { const t = tapAt.current; tapAt.current = null; if (t && e.timeStamp - t.t < 350 && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10) setFaceUi((u) => ({ ...u, hidden: !u.hidden })); },
+      cancel: () => { tapAt.current = null; }
+    };
+    if (!doc || panel === 'text' || xf) return null;
     if (pickFor) return {
       down: (s) => { const [r, g, b] = doc.sample(s.x, s.y); const hex = rgb2hex(r, g, b); if (pickFor === 'filter' && filter) setFilter({ ...filter, p: { ...filter.p, target: [r, g, b] } }); else setColor(hex); setPickFor(null); return false; },
       move: () => {}, up: () => {}, cancel: () => {}
@@ -450,7 +458,7 @@ export function Paint() {
         </>} />
 
       {/* top bar */}
-      <div className="pt-top" data-ui>
+      <div className={'pt-top' + (panel === 'face' && (faceUi.hidden || faceUi.sliding) ? ' away' : '')} data-ui>
         <button className="pt-tb" aria-label={S.back} onClick={() => void leave()}><IconBack /></button>
         <button className="pt-tb" aria-label={S.undo} disabled={panel !== 'face' && !doc.canUndo} onClick={undo}><IconUndo /></button>
         <button className="pt-tb" aria-label={S.redo} disabled={panel !== 'face' && !doc.canRedo} onClick={redo}><IconRedo /></button>
@@ -494,7 +502,7 @@ export function Paint() {
         onSymmetry={setSymmetry} onPenOnly={(v) => setPrefs((p) => ({ ...p, penOnly: v }))} onAddPhoto={() => fileIn.current?.click()}
         onAddText={() => { setTextEdit({ id: null, spec: newTextSpec() }); setPanel('text'); }}
         onFill={() => { setTool('fill'); setPanel(null); }} onLiquify={() => { setTool('liquify'); setPanel(null); }} onGradient={() => { setTool('gradient'); setPanel(null); }} onClose={() => setPanel(null)} onToast={showToast} onBusy={setBusy} />}
-      {panel === 'face' && <FacePanel doc={doc} history={panelHistory} onFocus={(r, h) => cv.current?.focus(r, h)} onClose={() => { setPanel(null); requestAnimationFrame(() => cv.current?.fit()); }} onToast={showToast} onBusy={setBusy} onLayer={(id) => { setActive(id); requestAnimationFrame(() => cv.current?.fit()); }} />}
+      {panel === 'face' && <FacePanel doc={doc} history={panelHistory} hidden={faceUi.hidden} onSliding={(on) => setFaceUi((u) => ({ ...u, sliding: on }))} onFocus={(r, h) => cv.current?.focus(r, h)} onClose={() => { setPanel(null); setFaceUi({ hidden: false, sliding: false }); requestAnimationFrame(() => cv.current?.fit()); }} onToast={showToast} onBusy={setBusy} onLayer={(id) => { setActive(id); setFaceUi({ hidden: false, sliding: false }); requestAnimationFrame(() => cv.current?.fit()); }} />}
       {panel === 'text' && textEdit && <TextSheet spec={textEdit.spec} isNew={!textEdit.id} onSave={(s) => saveText(textEdit.id, s)} onClose={() => { setTextEdit(null); setPanel(null); }} />}
 
       {xf && (

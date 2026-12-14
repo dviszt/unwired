@@ -41,19 +41,31 @@ with sync_playwright() as p:
     res['tabs'] = page.locator('.fc-panel .mo-tabs button').count()
     shot = lambda n: np.asarray(Image.open(page.screenshot(path=f'{OUT}/{n}') and f'{OUT}/{n}').convert('RGB')).astype(int)[120:900]
     s0 = shot('fc-rt0.png')
-    sl0 = page.locator('.fc-panel .pt-hs:has-text("Bőrsimítás") input'); sl0.fill('90'); time.sleep(1.2); s1 = shot('fc-rt1.png')
-    sl0.fill('0'); time.sleep(1.2); s2 = shot('fc-rt2.png')
+    def setv(k, v):
+        page.click(f'#fc-{k} >> xpath=..//button[contains(@class,"slider-val")]'); inp = page.locator(f'#fc-{k} >> xpath=..//input'); inp.fill(str(v)); inp.press('Enter'); time.sleep(0.2)
+    # drag a slider: everything but that slider fades away
+    b0 = page.locator('#fc-smooth').bounding_box(); y = b0['y'] + b0['height'] / 2
+    page.mouse.move(b0['x'] + 30, y); page.mouse.down(); page.mouse.move(b0['x'] + 60, y, steps=4); page.mouse.move(b0['x'] + b0['width'] * 0.7, y, steps=8); time.sleep(0.5)
+    res['while_sliding'] = {'top_away': page.locator('.pt-top.away').count(), 'panel_sliding': page.locator('.fc-panel.sliding').count(), 'tabs_opacity': page.eval_on_selector('.fc-tabs', 'e => getComputedStyle(e).opacity')}
+    page.screenshot(path=f'{OUT}/fc-sliding.png'); page.mouse.up(); time.sleep(0.5)
+    res['after_slide'] = {'top_away': page.locator('.pt-top.away').count(), 'value': page.inner_text('#fc-smooth >> xpath=..//button[contains(@class,"slider-val")]')}
+    # one tap on the picture hides the controls, another brings them back
+    page.mouse.click(206, 300); time.sleep(0.5); res['tap1_hidden'] = page.locator('.fc-panel.away').count() + page.locator('.pt-top.away').count()
+    page.screenshot(path=f'{OUT}/fc-hidden.png')
+    page.mouse.click(206, 300); time.sleep(0.5); res['tap2_hidden'] = page.locator('.fc-panel.away').count() + page.locator('.pt-top.away').count()
+    setv('smooth', 0); time.sleep(1.2)
+    setv('smooth', 90); time.sleep(1.2); s1 = shot('fc-rt1.png')
+    setv('smooth', 0); time.sleep(1.2); s2 = shot('fc-rt2.png')
     res['roundtrip'] = {'changed_at_90': round(float((np.abs(s1 - s0).sum(-1) > 20).mean()), 4), 'left_at_0': round(float((np.abs(s2 - s0).sum(-1) > 20).mean()), 4)}
-    sl0.fill('70'); time.sleep(1.0)
+    setv('smooth', 70); time.sleep(1.0)
     page.click('button[aria-label="Visszavonás"]'); time.sleep(1.2); s3 = shot('fc-rt3.png')
-    res['undo_slider'] = {'value': page.locator('.fc-panel .pt-hs:has-text("Bőrsimítás") .pt-hs-val').inner_text(), 'left': round(float((np.abs(s3 - s0).sum(-1) > 20).mean()), 4)}
+    res['undo_slider'] = {'value': page.inner_text('#fc-smooth >> xpath=..//button[contains(@class,"slider-val")]'), 'left': round(float((np.abs(s3 - s0).sum(-1) > 20).mean()), 4)}
     page.click('button[aria-label="Mégis"]') if page.locator('button[aria-label="Mégis"]').count() else None
     page.click('.fc-panel .pt-chip:has-text("Tökéletesítés")'); time.sleep(0.8)
     page.click('.fc-panel .mo-tabs button:has-text("Smink")'); time.sleep(0.3)
     page.locator('.fc-panel .pt-swatches').first.locator('button').first.click(); time.sleep(0.6)
     page.click('.fc-panel .mo-tabs button:has-text("Formálás")'); time.sleep(0.3)
-    sl = page.locator('.fc-panel .pt-hs:has-text("Arc vékonyítása") input'); sl.focus()
-    for _ in range(60): page.keyboard.press('ArrowRight')
+    setv('slim', 60)
     page.click('.fc-panel .mo-tabs button:has-text("Kiegészítő")'); time.sleep(0.3)
     page.click('.fc-panel .pt-chip:has-text("Wayfarer")'); time.sleep(1.2)
     page.screenshot(path=f'{OUT}/fc-02-preview.png')
