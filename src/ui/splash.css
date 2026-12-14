@@ -1,0 +1,28 @@
+.uw-root { position: fixed; inset: 0; background: #0B0B0F; overflow: hidden; z-index: 100; }
+.uw { position: absolute; left: 50%; top: 50%; width: 390px; height: 844px; color: #0B0B0F; font-family: var(--font-display); }
+.uw-markpos { position: absolute; left: 121px; top: 250px; width: 148px; height: 148px; }
+.uw-b { position: absolute; inset: 0; background: #D4FF3A; }
+.uw-word { position: absolute; left: 70px; top: 430px; width: 250px; height: auto; overflow: visible; }
+.uw-tag { position: absolute; left: 0; right: 0; top: 508px; margin: 0; font-size: 14px; font-weight: 400; text-align: center; line-height: 1.5; }
+.uw-bar { position: absolute; left: 0; top: 740px; width: 390px; height: 20px; }
+.uw-cap { position: absolute; left: 0; right: 0; top: 772px; text-align: center; font-family: var(--font-mono); font-size: 12px; font-weight: 500; letter-spacing: 1px; text-transform: uppercase; }
+.uw * { animation-duration: 1.8s; animation-fill-mode: both; }
+.uw-draw { stroke-dasharray: 1; animation-name: uw-draw; animation-timing-function: cubic-bezier(.6,0,.2,1); }
+.uw-b { animation-name: uw-reveal; animation-timing-function: cubic-bezier(.7,0,.2,1); animation-duration: 1.8s; animation-fill-mode: both; }
+.uw-piece { transform-origin: 85px 52px; animation-name: uw-snap; }
+.uw-spark { transform-origin: 92px 30px; animation-name: uw-spark; }
+.uw-word .l { animation-name: uw-rise; }
+.uw-word .l-W { animation-delay: .05s; } .uw-word .l-i { animation-delay: .1s; } .uw-word .l-r { animation-delay: .15s; }
+.uw-word .l-e { animation-delay: .2s; } .uw-word .l-d { animation-delay: .25s; }
+.uw-word .l-dot { transform-box: fill-box; transform-origin: center; animation-name: uw-dot; }
+.uw-fade { animation-name: uw-fade; }
+.uw-load { stroke-dasharray: 1; animation: uw-load 4s linear infinite; }
+@keyframes uw-draw { 0% { stroke-dashoffset: 1; } 33%, 72% { stroke-dashoffset: 0; } 75%, 100% { stroke-dashoffset: 1; } }
+@keyframes uw-reveal { 0%, 39% { clip-path: circle(0px at 226px 303px); } 72%, 100% { clip-path: circle(950px at 226px 303px); } }
+@keyframes uw-snap { 0%, 39% { transform: none; } 53% { transform: translate(14px,-34px) rotate(46deg); } 64% { transform: translate(5px,-14px) rotate(14deg); } 75%, 100% { transform: translate(7px,-18px) rotate(21.8deg); } }
+@keyframes uw-spark { 0%, 36% { opacity: 0; transform: scale(.3); } 44% { opacity: 1; transform: scale(1); } 61%, 100% { opacity: 0; transform: scale(1.6); } }
+@keyframes uw-rise { 0%, 47% { opacity: 0; transform: translateY(46px); } 69% { opacity: 1; transform: translateY(-4px); } 78%, 100% { opacity: 1; transform: none; } }
+@keyframes uw-dot { 0%, 69% { opacity: 0; transform: translate(12px,-64px) rotate(70deg); } 89% { opacity: 1; transform: translate(0,3px); } 97%, 100% { opacity: 1; transform: none; } }
+@keyframes uw-fade { 0%, 83% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes uw-load { 0% { stroke-dashoffset: 1; } 100% { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .uw * { animation: none !important; } .uw-draw, .uw-load { stroke-dasharray: none; } }

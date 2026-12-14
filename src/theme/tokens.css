@@ -1,0 +1,31 @@
+/* UnWired design tokens. Source: UnWired arculati kézikönyv (tokens.json). Do not hard-code colours elsewhere. */
+:root {
+  --volt: #D4FF3A;
+  --ink: #0B0B0F;
+  --ultraviolet: #6B4DFF;
+  --flare: #FF5A3C;
+  --bone: #F4F1EA;
+  --surface-0: #101114;
+  --surface-1: #191B1F;
+  --surface-2: #2A2D33;
+  --text-muted: #A3A8B0;
+  --on-volt: #0B0B0F;
+  --flare-text: #FF8A73;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 20px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+
+  --font-display: Unbounded, Inter, sans-serif;
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --touch: 44px;
+  --header-h: 56px;
+  --nav-h: 64px;
+}
